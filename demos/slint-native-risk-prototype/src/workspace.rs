@@ -1,74 +1,37 @@
 use std::{cell::RefCell, rc::Rc};
 
 use anyhow::{Context, Result};
-use slint::{ComponentFactory, ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentFactory, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{
     Base64Tool, CronTool, EnvironmentTool, FormTool, HeaderFormTool, HistoryTool, ListTool,
-    MainWindow, MarkdownTool, PageState, SnippetListTool, TabInfo, TaskListTool, TextDiffTool,
-    TextTool, ToolInfo,
+    MainWindow, MarkdownTool, PageSlot, PageState, SnippetListTool, TabInfo, TaskListTool,
+    TextDiffTool, TextTool, ToolInfo,
 };
 
-#[derive(Clone, Default)]
-struct PageSnapshot {
-    draft: SharedString,
-    selection_index: i32,
-    outer_scroll_y: f32,
-    inner_scroll_y: f32,
-}
-
 struct ToolView {
+    #[cfg_attr(not(test), allow(dead_code))]
+    identity: Rc<()>,
     factory: ComponentFactory,
-    snapshot: Box<dyn Fn()>,
     focus_probe: Box<dyn Fn()>,
     set_probe: Box<dyn Fn()>,
     probe_matches: Box<dyn Fn() -> bool>,
-    #[cfg(test)]
-    state: Rc<RefCell<PageSnapshot>>,
 }
 
 macro_rules! tool_builder {
     ($function:ident, $component:ty, $draft:literal) => {
         fn $function() -> Result<ToolView> {
             let current = Rc::new(RefCell::new(None));
-            let state = Rc::new(RefCell::new(PageSnapshot {
-                draft: $draft.into(),
-                ..Default::default()
-            }));
             let factory_current = current.clone();
-            let factory_state = state.clone();
-            let snapshot_current = current.clone();
-            let snapshot_state = state.clone();
             let focus_current = current.clone();
             let probe_current = current.clone();
             let verify_current = current.clone();
             Ok(ToolView {
+                identity: Rc::new(()),
                 factory: ComponentFactory::new(move |_| {
                     let view = <$component>::new().ok()?;
-                    let state = factory_state.borrow().clone();
-                    let page = view.global::<PageState>();
-                    page.set_draft(state.draft);
-                    page.set_selection_index(state.selection_index);
-                    page.set_outer_scroll_y(state.outer_scroll_y);
-                    page.set_inner_scroll_y(state.inner_scroll_y);
                     *factory_current.borrow_mut() = Some(view.as_weak());
                     Some(view)
-                }),
-                snapshot: Box::new(move || {
-                    let Some(view) = snapshot_current
-                        .borrow()
-                        .as_ref()
-                        .and_then(slint::Weak::upgrade)
-                    else {
-                        return;
-                    };
-                    let page = view.global::<PageState>();
-                    *snapshot_state.borrow_mut() = PageSnapshot {
-                        draft: page.get_draft(),
-                        selection_index: page.get_selection_index(),
-                        outer_scroll_y: page.get_outer_scroll_y(),
-                        inner_scroll_y: page.get_inner_scroll_y(),
-                    };
                 }),
                 focus_probe: Box::new(move || {
                     if let Some(view) = focus_current
@@ -107,8 +70,6 @@ macro_rules! tool_builder {
                         && page.get_outer_scroll_y() == 120.0
                         && page.get_inner_scroll_y() == 60.0
                 }),
-                #[cfg(test)]
-                state,
             })
         }
     };
@@ -200,9 +161,25 @@ const TOOL_DEFINITIONS: [ToolDefinition; 12] = [
     },
 ];
 
+const TAB_SLOTS: usize = TOOL_DEFINITIONS.len();
+
+const INITIAL_OPEN_TOOLS: usize = 3;
+
+fn empty_page_slot() -> PageSlot {
+    PageSlot {
+        factory: ComponentFactory::default(),
+    }
+}
+
+enum SlotChange {
+    Assign { slot: usize, factory: ComponentFactory },
+    Clear { slot: usize },
+}
+
 struct ToolSession {
     tool_index: usize,
     title: SharedString,
+    slot: usize,
     view: ToolView,
 }
 
@@ -219,45 +196,53 @@ impl WorkspaceState {
         }
     }
 
-    fn open(&mut self, tool_index: usize) -> Result<()> {
+    fn free_slot(&self) -> Option<usize> {
+        (0..TAB_SLOTS).find(|slot| self.sessions.iter().all(|session| session.slot != *slot))
+    }
+
+    fn open(&mut self, tool_index: usize) -> Result<Option<SlotChange>> {
         if let Some(index) = self
             .sessions
             .iter()
             .position(|session| session.tool_index == tool_index)
         {
-            self.snapshot_active();
-            self.active = Some(index);
-            return Ok(());
+            if self.active != Some(index) {
+                self.active = Some(index);
+            }
+            return Ok(None);
         }
 
-        self.snapshot_active();
+        let slot = self
+            .free_slot()
+            .context("prototype tab pool exhausted")?;
         let definition = TOOL_DEFINITIONS
             .get(tool_index)
             .context("tool index outside prototype catalog")?;
         let view = (definition.build)()?;
+        let factory = view.factory.clone();
         self.sessions.push(ToolSession {
             tool_index,
             title: definition.title.into(),
+            slot,
             view,
         });
         self.active = Some(self.sessions.len() - 1);
-        Ok(())
+        Ok(Some(SlotChange::Assign { slot, factory }))
     }
 
     fn select(&mut self, index: usize) {
         if index < self.sessions.len() && self.active != Some(index) {
-            self.snapshot_active();
             self.active = Some(index);
         }
     }
 
-    fn close(&mut self, index: usize) {
+    fn close(&mut self, index: usize) -> Option<SlotChange> {
         if index >= self.sessions.len() {
-            return;
+            return None;
         }
 
         let old_active = self.active;
-        self.sessions.remove(index);
+        let removed = self.sessions.remove(index);
         self.active = match self.sessions.len() {
             0 => None,
             len if old_active == Some(index) => Some(index.min(len - 1)),
@@ -266,12 +251,9 @@ impl WorkspaceState {
             }
             _ => old_active,
         };
-    }
-
-    fn snapshot_active(&self) {
-        if let Some(active) = self.active {
-            (self.sessions[active].view.snapshot)();
-        }
+        Some(SlotChange::Clear {
+            slot: removed.slot,
+        })
     }
 }
 
@@ -280,10 +262,15 @@ pub struct Workspace;
 impl Workspace {
     pub fn attach(window: &MainWindow) -> Result<()> {
         let state = Rc::new(RefCell::new(WorkspaceState::new()));
+        let slots = Rc::new(VecModel::from(
+            (0..TAB_SLOTS).map(|_| empty_page_slot()).collect::<Vec<_>>(),
+        ));
+        window.set_slots(ModelRc::from(slots.clone()));
         set_tool_catalog(window);
 
         {
             let state = state.clone();
+            let slots = slots.clone();
             let window = window.as_weak();
             window
                 .upgrade()
@@ -292,9 +279,16 @@ impl Workspace {
                     let Some(window) = window.upgrade() else {
                         return;
                     };
-                    if let Err(error) = state.borrow_mut().open(index.max(0) as usize) {
-                        window.set_status(format!("Open failed: {error:#}").into());
-                        return;
+                    window.invoke_blur_active();
+                    let change = match state.borrow_mut().open(index.max(0) as usize) {
+                        Err(error) => {
+                            window.set_status(format!("Open failed: {error:#}").into());
+                            return;
+                        }
+                        Ok(change) => change,
+                    };
+                    if let Some(change) = change {
+                        apply_slot_change(&slots, change);
                     }
                     sync_window(&window, &state.borrow());
                 });
@@ -340,6 +334,7 @@ impl Workspace {
                     let Some(window) = window.upgrade() else {
                         return;
                     };
+                    window.invoke_blur_active();
                     state.borrow_mut().select(index.max(0) as usize);
                     sync_window(&window, &state.borrow());
                 });
@@ -347,6 +342,7 @@ impl Workspace {
 
         {
             let state = state.clone();
+            let slots = slots.clone();
             let window = window.as_weak();
             window
                 .upgrade()
@@ -355,16 +351,30 @@ impl Workspace {
                     let Some(window) = window.upgrade() else {
                         return;
                     };
-                    state.borrow_mut().close(index.max(0) as usize);
+                    window.invoke_blur_active();
+                    let change = state.borrow_mut().close(index.max(0) as usize);
+                    if let Some(change) = change {
+                        apply_slot_change(&slots, change);
+                    }
                     sync_window(&window, &state.borrow());
                 });
         }
 
-        state.borrow_mut().open(0)?;
-        state.borrow_mut().open(1)?;
-        state.borrow_mut().open(2)?;
+        for tool_index in 0..INITIAL_OPEN_TOOLS {
+            let change = state.borrow_mut().open(tool_index)?;
+            if let Some(change) = change {
+                apply_slot_change(&slots, change);
+            }
+        }
         sync_window(window, &state.borrow());
         Ok(())
+    }
+}
+
+fn apply_slot_change(slots: &VecModel<PageSlot>, change: SlotChange) {
+    match change {
+        SlotChange::Assign { slot, factory } => slots.set_row_data(slot, PageSlot { factory }),
+        SlotChange::Clear { slot } => slots.set_row_data(slot, empty_page_slot()),
     }
 }
 
@@ -393,26 +403,30 @@ fn sync_window(window: &MainWindow, state: &WorkspaceState) {
         })
         .collect::<Vec<_>>();
     window.set_tabs(ModelRc::new(VecModel::from(tabs)));
-    window.set_active_tab(state.active.map_or(-1, |index| index as i32));
-    if let Some(active) = state.active {
-        window.set_active_tool(state.sessions[active].view.factory.clone());
+    window.set_active_slot(
+        state
+            .active
+            .map_or(-1, |index| state.sessions[index].slot as i32),
+    );
+    if state.active.is_some() {
         window.set_status(
             "Switch tabs to verify draft, selection, both scroll positions, and local context."
                 .into(),
         );
     } else {
-        window.set_active_tool(ComponentFactory::default());
         window.set_status("Open a tool from the left sidebar.".into());
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::rc::Rc;
+
     use super::{TOOL_DEFINITIONS, WorkspaceState, sync_window};
     use crate::MainWindow;
 
     #[test]
-    fn workspace_preserves_snapshot_until_close() {
+    fn workspace_keeps_pages_alive_until_close() {
         let window = MainWindow::new().unwrap();
         let mut state = WorkspaceState::new();
         for index in 0..TOOL_DEFINITIONS.len() {
@@ -421,28 +435,28 @@ mod tests {
         }
         assert_eq!(state.sessions.len(), TOOL_DEFINITIONS.len());
 
-        *state.sessions[0].view.state.borrow_mut() = super::PageSnapshot {
-            draft: "probe draft".into(),
-            selection_index: 2,
-            outer_scroll_y: 120.0,
-            inner_scroll_y: 60.0,
-        };
+        let mut slots = state
+            .sessions
+            .iter()
+            .map(|session| session.slot)
+            .collect::<Vec<_>>();
+        slots.sort_unstable();
+        slots.dedup();
+        assert_eq!(slots.len(), TOOL_DEFINITIONS.len());
+
+        let first_identity = state.sessions[0].view.identity.clone();
         state.select(1);
         sync_window(&window, &state);
         state.select(0);
         sync_window(&window, &state);
-        let snapshot = state.sessions[0].view.state.borrow();
-        assert_eq!(snapshot.draft, "probe draft");
-        assert_eq!(snapshot.selection_index, 2);
-        assert_eq!(snapshot.outer_scroll_y, 120.0);
-        assert_eq!(snapshot.inner_scroll_y, 60.0);
-        drop(snapshot);
+        assert!(Rc::ptr_eq(&first_identity, &state.sessions[0].view.identity));
 
         state.open(0).unwrap();
         assert_eq!(state.sessions.len(), TOOL_DEFINITIONS.len());
         assert_eq!(state.active, Some(0));
+        assert!(Rc::ptr_eq(&first_identity, &state.sessions[0].view.identity));
 
-        state.close(0);
+        let _ = state.close(0);
         assert_eq!(state.sessions.len(), TOOL_DEFINITIONS.len() - 1);
         assert_eq!(state.active, Some(0));
 
@@ -453,10 +467,10 @@ mod tests {
             .iter()
             .find(|session| session.tool_index == 0)
             .unwrap();
-        let snapshot = reopened.view.state.borrow();
-        assert_ne!(snapshot.draft, "probe draft");
-        assert_eq!(snapshot.selection_index, 0);
-        assert_eq!(snapshot.outer_scroll_y, 0.0);
-        assert_eq!(snapshot.inner_scroll_y, 0.0);
+        assert!(!Rc::ptr_eq(
+            &first_identity,
+            &reopened.view.identity
+        ));
+        assert_eq!(reopened.slot, 0);
     }
 }

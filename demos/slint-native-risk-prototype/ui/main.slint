@@ -22,6 +22,10 @@ export struct TabInfo {
     active: bool,
 }
 
+export struct PageSlot {
+    factory: component-factory,
+}
+
 export global PageState {
     in-out property <string> draft;
     in-out property <int> selection-index;
@@ -207,9 +211,13 @@ export component MainWindow inherits Window {
 
     in property <[ToolInfo]> tools;
     in property <[TabInfo]> tabs;
-    in property <int> active-tab: -1;
-    in property <component-factory> active-tool <=> host.component-factory;
+    in property <[PageSlot]> slots;
+    in property <int> active-slot: -1;
     in property <string> status;
+
+    focus-sink := FocusScope { width: 1px; height: 1px; }
+    callback blur-active();
+    blur-active => { focus-sink.focus(); }
 
     callback open-tool(int);
     callback select-tab(int);
@@ -260,11 +268,17 @@ export component MainWindow inherits Window {
                 }
                 content-host := Rectangle {
                     background: #ffffff;
-                    host := ComponentContainer {
-                        width: content-host.width;
-                        height: content-host.height;
+                    for slot[i] in root.slots: Rectangle {
+                        width: 100%;
+                        height: 100%;
+                        visible: root.active-slot == i;
+                        ComponentContainer {
+                            width: 100%;
+                            height: 100%;
+                            component-factory: slot.factory;
+                        }
                     }
-                    if !host.has-component: Text {
+                    if root.active-slot < 0: Text {
                         text: "No tool open";
                         horizontal-alignment: center;
                         vertical-alignment: center;
