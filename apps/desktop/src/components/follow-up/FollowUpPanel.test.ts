@@ -292,6 +292,30 @@ describe("FollowUpPanel", () => {
     app.unmount();
   });
 
+  it("renders a date-only expected completion without a time in the detail pane", async () => {
+    const dateOnly = {
+      ...followUp(9, "纯日期事项", "2026-08-27T10:00:00+08:00"),
+      expectedCompletionAt: "2026-08-10",
+    };
+    bridge.invoke.mockImplementation((channel: string) => {
+      if (channel === "tool:todo:assignee-list")
+        return Promise.resolve({ items: [{ id: 1, name: "张三", createdAt: "", updatedAt: "" }] });
+      if (channel === "tool:follow-up:item-list") return Promise.resolve([dateOnly]);
+      return Promise.resolve({ ok: true });
+    });
+
+    const { app, root } = await mountPanel();
+    cardIncluding(root, "纯日期事项")?.click();
+    await nextTick();
+
+    const detail = root.querySelector(".follow-up-detail-pane");
+    const row = Array.from(detail?.querySelectorAll(".detail-grid div") ?? []).find(
+      (cell) => cell.querySelector("dt")?.textContent === "预计完成",
+    );
+    expect(row?.querySelector("dd")?.textContent).toBe("2026/08/10");
+    app.unmount();
+  });
+
   it("rejects missing required input and keeps the create dialog open", async () => {
     const { app, root } = await mountPanel();
     buttonByText(root, "新增关注事项")?.click();

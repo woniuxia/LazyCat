@@ -48,12 +48,20 @@ export function groupFollowUpItems(items: readonly FollowUpItem[], now = new Dat
   return groups;
 }
 
+/** 纯日期（YYYY-MM-DD）的预计完成时间视为当天结束才到期；其余按完整时间点解析。 */
+function deadlineMoment(value: string): number {
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (dateOnly) {
+    const [, year, month, day] = dateOnly;
+    return new Date(Number(year), Number(month) - 1, Number(day), 23, 59, 59, 999).getTime();
+  }
+  return new Date(value).getTime();
+}
+
 export function externalDeadlineReached(item: FollowUpItem, now = new Date()): boolean {
-  return (
-    item.externalResult === "unknown" &&
-    Boolean(item.expectedCompletionAt) &&
-    new Date(item.expectedCompletionAt!).getTime() <= now.getTime()
-  );
+  if (item.externalResult !== "unknown" || !item.expectedCompletionAt) return false;
+  const deadline = deadlineMoment(item.expectedCompletionAt);
+  return !Number.isNaN(deadline) && deadline <= now.getTime();
 }
 
 export type FollowUpProcessedMark = "continued" | "ended" | "reopened" | "updated";

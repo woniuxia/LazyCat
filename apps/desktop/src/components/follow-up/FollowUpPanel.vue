@@ -370,9 +370,9 @@
                 v-model="draft.expectedCompletionAt"
                 class="block-picker"
                 clearable
-                type="datetime"
-                value-format="YYYY-MM-DDTHH:mm:ssZ"
-                placeholder="可选，留空表示暂不排期"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="可选"
             /></el-form-item>
           </div>
         </section>
@@ -782,6 +782,11 @@ function startCreate() {
   clearFormErrors();
   editVisible.value = true;
 }
+/** 预计完成时间已改为纯日期：编辑旧数据时把完整时间归一化为日期部分。 */
+function completionDatePart(value: string | null): string {
+  if (!value) return "";
+  return splitDateTimeParts(value).date || value;
+}
 function startEdit() {
   if (!selected.value) return;
   clearFormErrors();
@@ -793,7 +798,7 @@ function startEdit() {
     priority: selected.value.priority,
     personId: selected.value.personId,
     reviewAt: selected.value.reviewAt ?? "",
-    expectedCompletionAt: selected.value.expectedCompletionAt ?? "",
+    expectedCompletionAt: completionDatePart(selected.value.expectedCompletionAt),
     links: selected.value.links.map((link) => ({ ...link })),
   });
   editVisible.value = true;
@@ -1073,6 +1078,16 @@ function createTodoDraft() {
 }
 function formatDateTime(value: string | null) {
   if (!value) return "未设置";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const date = new Date(`${value}T00:00:00`);
+    return Number.isNaN(date.getTime())
+      ? value
+      : new Intl.DateTimeFormat("zh-CN", {
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(date);
+  }
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? value

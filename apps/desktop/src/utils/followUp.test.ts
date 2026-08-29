@@ -71,6 +71,13 @@ describe("follow-up grouping", () => {
     expect(externalDeadlineReached(value, new Date("2026-08-18T10:00:00+08:00"))).toBe(true);
   });
 
+  it("treats a date-only expected completion as reached only after that day ends", () => {
+    const value = item(1, "2026-08-25T10:00:00+08:00");
+    value.expectedCompletionAt = "2026-08-18";
+    expect(externalDeadlineReached(value, new Date(2026, 7, 18, 23, 59, 0))).toBe(false);
+    expect(externalDeadlineReached(value, new Date(2026, 7, 19, 0, 0, 0))).toBe(true);
+  });
+
   it("builds a reviewable Todo draft without a persistent association", () => {
     const value = item(1, "2026-08-25T10:00:00+08:00");
     value.expectedOutcome = "通过验收";
