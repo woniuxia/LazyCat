@@ -289,97 +289,134 @@
     <el-dialog
       v-model="editVisible"
       :title="draft.id ? '编辑关注事项' : '新增关注事项'"
-      width="620px"
+      width="min(620px, 92vw)"
+      class="follow-up-edit-dialog"
       destroy-on-close
     >
-      <el-form label-position="top" @submit.prevent>
-        <el-form-item label="标题" required :error="formErrors.title"
-          ><el-input v-model="draft.title" maxlength="120"
-        /></el-form-item>
-        <div class="form-grid">
-          <el-form-item label="责任人" required :error="formErrors.personId"
-            ><div class="person-field">
-              <el-select v-model="draft.personId" filterable placeholder="选择人员名录"
+      <el-form label-position="top" class="edit-form" @submit.prevent>
+        <section class="form-block">
+          <div class="form-block-title">基本内容</div>
+          <el-form-item label="标题" required :error="formErrors.title"
+            ><el-input
+              v-model="draft.title"
+              size="large"
+              maxlength="120"
+              placeholder="一句话描述要关注的事"
+          /></el-form-item>
+          <div class="form-grid">
+            <el-form-item label="责任人" required :error="formErrors.personId"
+              ><div class="person-field">
+                <el-select v-model="draft.personId" filterable placeholder="选择人员名录"
+                  ><el-option
+                    v-for="person in assignees"
+                    :key="person.id"
+                    :label="person.name"
+                    :value="person.id" /></el-select
+                ><el-button :icon="Plus" title="新增人员" @click="quickAddPerson" /></div></el-form-item
+            ><el-form-item label="优先级"
+              ><el-select v-model="draft.priority"
                 ><el-option
-                  v-for="person in assignees"
-                  :key="person.id"
-                  :label="person.name"
-                  :value="person.id" /></el-select
-              ><el-button
-                :icon="Plus"
-                title="新增人员"
-                @click="quickAddPerson"
-              /></div></el-form-item
-          ><el-form-item label="优先级"
-            ><el-select v-model="draft.priority"
-              ><el-option
-                v-for="priority in priorities"
-                :key="priority"
-                :label="priority"
-                :value="priority" /></el-select
-          ></el-form-item>
-        </div>
-        <el-form-item label="复查时间" :required="!editingEnded" :error="formErrors.reviewAt"
-          ><div class="date-field">
-            <div class="review-date-time">
-              <el-date-picker
-                v-model="draftReviewDate"
-                type="date"
-                value-format="YYYY-MM-DD"
-                placeholder="选择复查日期"
-                :disabled="editingEnded"
-              />
-              <el-time-select
-                v-model="draftReviewTime"
-                class="follow-up-review-time"
-                start="00:00"
-                step="00:15"
-                end="23:45"
-                placeholder="选择时间"
-                :clearable="false"
-                :disabled="editingEnded || !draftReviewDate"
-              />
-            </div>
-            <el-button-group
-              ><el-button
-                v-for="shortcut in shortcuts"
-                :key="shortcut.days"
-                size="small"
-                @click="draft.reviewAt = quickReviewAt(shortcut.days)"
-                >{{ shortcut.label }}</el-button
-              ></el-button-group
-            >
-          </div></el-form-item
-        >
-        <el-form-item label="预计完成时间"
-          ><el-date-picker
-            v-model="draft.expectedCompletionAt"
-            clearable
-            type="datetime"
-            value-format="YYYY-MM-DDTHH:mm:ssZ"
-            placeholder="可选"
-        /></el-form-item>
-        <el-form-item label="预期结果"><el-input v-model="draft.expectedOutcome" /></el-form-item>
-        <el-form-item label="描述"
-          ><el-input v-model="draft.description" type="textarea" :rows="4"
-        /></el-form-item>
-        <el-form-item label="相关链接"
-          ><div class="links-editor">
-            <div v-for="(link, index) in draft.links" :key="index" class="link-row">
-              <el-input v-model="link.title" placeholder="标题（可选）" /><el-input
-                v-model="link.url"
-                placeholder="https://"
-              /><el-button :icon="Delete" title="删除链接" @click="draft.links.splice(index, 1)" />
-            </div>
-            <el-button link type="primary" @click="draft.links.push({ title: '', url: '' })"
-              >添加链接</el-button
-            >
-          </div></el-form-item
-        >
+                  v-for="priority in priorities"
+                  :key="priority"
+                  :label="priority"
+                  :value="priority"
+                  ><span class="priority-option"
+                    ><span class="priority-dot" :class="priority.toLowerCase()" />{{ priority }}</span
+                  ></el-option
+                ></el-select
+            ></el-form-item>
+          </div>
+        </section>
+        <section class="form-block">
+          <div class="form-block-title">复查安排</div>
+          <el-form-item label="复查时间" :required="!editingEnded" :error="formErrors.reviewAt"
+            ><div class="date-field">
+              <div class="review-date-time">
+                <el-date-picker
+                  v-model="draftReviewDate"
+                  type="date"
+                  value-format="YYYY-MM-DD"
+                  placeholder="选择复查日期"
+                  :disabled="editingEnded"
+                />
+                <el-time-select
+                  v-model="draftReviewTime"
+                  class="follow-up-review-time"
+                  start="00:00"
+                  step="00:15"
+                  end="23:45"
+                  placeholder="选择时间"
+                  :clearable="false"
+                  :disabled="editingEnded || !draftReviewDate"
+                />
+              </div>
+              <div class="review-shortcuts" role="group" aria-label="复查时间快捷选项">
+                <button
+                  v-for="shortcut in shortcuts"
+                  :key="shortcut.days"
+                  type="button"
+                  class="shortcut-chip"
+                  :class="{ active: shortcutActive(shortcut.days) }"
+                  :disabled="editingEnded"
+                  @click="draft.reviewAt = quickReviewAt(shortcut.days)"
+                >
+                  {{ shortcut.label }}
+                </button>
+              </div>
+            </div></el-form-item
+          >
+          <el-form-item label="预计完成时间"
+            ><el-date-picker
+              v-model="draft.expectedCompletionAt"
+              class="block-picker"
+              clearable
+              type="datetime"
+              value-format="YYYY-MM-DDTHH:mm:ssZ"
+              placeholder="可选，留空表示暂不排期"
+          /></el-form-item>
+        </section>
+        <section class="form-block">
+          <div class="form-block-title">补充信息</div>
+          <el-form-item label="预期结果"
+            ><el-input v-model="draft.expectedOutcome" placeholder="达到什么状态算关注完成"
+          /></el-form-item>
+          <el-form-item label="描述"
+            ><el-input
+              v-model="draft.description"
+              type="textarea"
+              :rows="4"
+              placeholder="背景、上下文或注意事项"
+          /></el-form-item>
+          <el-form-item label="相关链接"
+            ><div class="links-editor">
+              <div v-for="(link, index) in draft.links" :key="index" class="link-row">
+                <el-input v-model="link.title" placeholder="标题（可选）" /><el-input
+                  v-model="link.url"
+                  placeholder="https://"
+                /><el-button
+                  class="link-remove"
+                  text
+                  :icon="Delete"
+                  title="删除链接"
+                  @click="draft.links.splice(index, 1)"
+                />
+              </div>
+              <button
+                type="button"
+                class="add-link-btn"
+                @click="draft.links.push({ title: '', url: '' })"
+              >
+                <el-icon><Plus /></el-icon>添加链接
+              </button>
+            </div></el-form-item
+          >
+        </section>
       </el-form>
       <template #footer
         ><el-button @click="editVisible = false">取消</el-button
-        ><el-button type="primary" :loading="saving" @click="saveItem">保存</el-button></template
+        ><el-button class="save-button" type="primary" :loading="saving" @click="saveItem"
+          >保存</el-button
+        ></template
       >
     </el-dialog>
 
@@ -641,6 +678,16 @@ const draftReviewTime = computed({
     draft.reviewAt = updateReviewPart(draft.reviewAt, "time", value);
   },
 });
+/** 快捷项高亮：复查时间恰为「今天 + days」的上午 9:00（quickReviewAt 的默认值）时点亮。 */
+function shortcutActive(days: number) {
+  const parts = splitDateTimeParts(draft.reviewAt);
+  if (!parts.date || parts.time !== "09:00") return false;
+  const target = new Date();
+  target.setDate(target.getDate() + days);
+  const month = String(target.getMonth() + 1).padStart(2, "0");
+  const day = String(target.getDate()).padStart(2, "0");
+  return parts.date === `${target.getFullYear()}-${month}-${day}`;
+}
 const lifecycleReviewDate = computed({
   get: () => reviewPart(lifecycleReviewAt.value, "date"),
   set: (value: string) => {
@@ -1493,6 +1540,96 @@ defineExpose({ focus, loadItems });
   height: 13px;
   margin-left: 4px;
 }
+/* ---------- 新增/编辑弹窗：Teleport 到 body，外壳样式需 :global ---------- */
+:global(.follow-up-edit-dialog) {
+  --el-dialog-padding-primary: 0px;
+}
+:global(.follow-up-edit-dialog .el-dialog__header) {
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid var(--lc-border-subtle);
+}
+:global(.follow-up-edit-dialog .el-dialog__title) {
+  font-size: 17px;
+  letter-spacing: 0.2px;
+}
+:global(.follow-up-edit-dialog .el-dialog__headerbtn) {
+  top: 15px;
+  right: 14px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  transition: background-color var(--lc-duration) var(--lc-ease);
+}
+:global(.follow-up-edit-dialog .el-dialog__headerbtn:hover) {
+  background: var(--lc-surface-2);
+}
+:global(.follow-up-edit-dialog .el-dialog__body) {
+  padding: 20px 22px 8px;
+}
+:global(.follow-up-edit-dialog .el-dialog__footer) {
+  padding: 14px 22px 18px;
+  border-top: 1px solid var(--lc-border-subtle);
+}
+.edit-form :deep(.el-form-item) {
+  margin-bottom: 16px;
+}
+.edit-form :deep(.el-form-item__label) {
+  margin-bottom: 0;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.2px;
+  color: var(--lc-text-secondary);
+  padding-bottom: 7px;
+}
+.edit-form .form-block:last-child .el-form-item:last-child {
+  margin-bottom: 0;
+}
+.form-block + .form-block {
+  margin-top: 2px;
+  padding-top: 14px;
+  border-top: 1px solid var(--lc-border-subtle);
+}
+.form-block-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--lc-text-muted);
+}
+.form-block-title::before {
+  content: "";
+  width: 3px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--lc-accent);
+}
+.priority-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.priority-dot {
+  flex: 0 0 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.priority-dot.p0 {
+  background: var(--lc-danger);
+}
+.priority-dot.p1 {
+  background: var(--lc-warning);
+}
+.priority-dot.p2 {
+  background: var(--lc-accent);
+}
+.priority-dot.p3 {
+  background: var(--lc-text-muted);
+}
 .form-grid {
   display: grid;
   grid-template-columns: 2fr 1fr;
@@ -1505,11 +1642,14 @@ defineExpose({ focus, loadItems });
   gap: 8px;
   width: 100%;
 }
+.date-field {
+  flex-wrap: wrap;
+}
 .review-date-time {
   display: grid;
   grid-template-columns: minmax(170px, 1fr) 112px;
   gap: 8px;
-  min-width: 0;
+  min-width: 300px;
   flex: 1;
 }
 .review-date-time .el-date-editor,
@@ -1520,14 +1660,100 @@ defineExpose({ focus, loadItems });
 .date-field .el-date-editor {
   flex: 1;
 }
+.block-picker {
+  width: 100%;
+}
+.review-shortcuts {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding: 3px;
+  background: var(--lc-surface-2);
+  border: 1px solid var(--lc-border-subtle);
+  border-radius: 8px;
+}
+.shortcut-chip {
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--lc-text-secondary);
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 120ms var(--lc-ease),
+    color 120ms var(--lc-ease),
+    box-shadow 120ms var(--lc-ease);
+}
+.shortcut-chip:hover {
+  color: var(--lc-accent);
+}
+.shortcut-chip.active {
+  color: var(--lc-accent);
+  font-weight: 600;
+  background: var(--lc-surface-1);
+  box-shadow: var(--lc-shadow-sm);
+}
+.shortcut-chip:disabled {
+  cursor: not-allowed;
+  color: var(--lc-text-muted);
+  opacity: 0.55;
+  box-shadow: none;
+}
 .links-editor {
   width: 100%;
 }
 .link-row {
   display: grid;
   grid-template-columns: 0.7fr 1.3fr auto;
-  gap: 7px;
-  margin-bottom: 7px;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.link-remove {
+  color: var(--lc-text-muted);
+}
+.link-remove:hover {
+  color: var(--lc-danger);
+}
+.add-link-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px dashed var(--lc-border-hover);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--lc-text-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    color 120ms var(--lc-ease),
+    border-color 120ms var(--lc-ease),
+    background-color 120ms var(--lc-ease);
+}
+.add-link-btn:hover {
+  color: var(--lc-accent);
+  border-color: var(--lc-accent);
+  background: var(--lc-accent-dim);
+}
+.add-link-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.save-button {
+  min-width: 88px;
+}
+@media (max-width: 540px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
 }
 :deep(.danger-item) {
   color: var(--lc-danger);
@@ -1538,16 +1764,6 @@ defineExpose({ focus, loadItems });
   }
   .follow-up-toolbar .el-button--primary {
     grid-column: 1/-1;
-  }
-  .form-grid {
-    grid-template-columns: 1fr;
-  }
-  .date-field {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .review-date-time {
-    width: 100%;
   }
   .card-meta {
     grid-template-columns: 1fr;
