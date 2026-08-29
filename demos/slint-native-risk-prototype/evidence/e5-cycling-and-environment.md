@@ -1,7 +1,8 @@
 # E5 result: high-frequency cycling and environment checks after E4
 
-Status: cycling gate passed on 2026-08-29; mixed DPI not testable on this
-machine; IME manual checklist pending.
+Status: cycling gate passed; IME manual pass completed on 2026-08-29 with the
+selection-highlight gap accepted as not required; mixed DPI remains untested
+(single-display machine).
 
 ## Environment
 
@@ -57,9 +58,36 @@ given to the user (results to be appended):
 6. Watch the IME candidate window position while typing inside the embedded
    page; no flicker or offset.
 
+### Manual findings (user-reported, 2026-08-29)
+
+All checklist items were executed by the user:
+
+- Items 1-2: Chinese IME composition and commit work in the TextEdit, form
+  LineEdits, and the list filter; no mojibake.
+- Item 3: Chinese drafts survive tab switches.
+- Item 4, partial pass, accepted: after switching tabs away and back, the
+  draft text, both scroll positions, and the ComboBox / row selection
+  (the E3 gate's `selection-index`) are all retained, but the TextEdit
+  selection highlight is gone. Expected under the current design: switching
+  deliberately moves focus to the main-window focus sink via `blur-active`,
+  and a Slint TextEdit drops its selection highlight on focus loss. The
+  selected character range was never modelled in `PageState` and Slint 1.17.1
+  exposes no editable selection range, so it cannot be restored
+  programmatically. Recorded as a UX trade-off of the blur hygiene, not a
+  defect in the container mechanism. The user judged the selection highlight
+  not required, so no design change is made.
+- Item 5: closing and reopening clears the content back to defaults.
+- Item 6: the IME candidate window follows the caret inside the embedded page
+  with no visible offset or flicker.
+
 ## Decision
 
-The last E3 crash signature tied to rebuild paths (FemtoVG texture) did not
-reproduce under 100 heavy create/destroy cycles on the persistent-container
-route. Mixed DPI and IME remain the two open environment gates before any
-product-direction decision.
+Stage A (residual-risk verification) is complete except mixed DPI, which needs
+multi-monitor hardware this machine does not have. IME — explicitly frozen by
+E3 — works end to end on the persistent-container route: composition, commit,
+candidate positioning, draft retention across switches, and destroy-on-close.
+Across E4 and E5, no Slint 1.17.1 crash signature recorded in E3 (focus-id
+errors, recursion panic, FemtoVG texture panic) reproduces on this route. The
+remaining question is the product decision: a real-tool pilot (B) or archiving
+the prototype (C), with mixed DPI re-checked before any release-shaped
+commitment.
