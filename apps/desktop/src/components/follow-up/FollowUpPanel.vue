@@ -1,4 +1,5 @@
 <template>
+  <el-config-provider :locale="zhCn">
   <div class="follow-up-panel" v-loading="loading">
     <TaskWorkspaceLayout
       namespace="follow-up"
@@ -505,12 +506,14 @@
       >
     </el-dialog>
   </div>
+  </el-config-provider>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { ElMessage, ElMessageBox } from "element-plus";
+import zhCn from "element-plus/es/locale/lang/zh-cn";
 import {
   ArrowDown,
   Calendar,
