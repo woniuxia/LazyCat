@@ -18,6 +18,12 @@
 
 **使用次数**：0
 
+## el-select 选中态不支持自定义渲染
+
+Element Plus 2.14 的 `el-select` 没有 `#label` 插槽（只有 default/header/footer/prefix），选中项只能显示纯文本，无法像下拉选项一样加图标或圆点；需要选中态自定义外观时用动态 class + `::before` 伪元素实现。另外，下拉选项与选中项的插槽内容都来自父组件模板，Teleport 后仍携带父组件 scope 属性，scoped 样式可以直接命中，无需 `:global`。
+
+**使用次数**：0
+
 ## Dropdown 打开本地弹层的时序
 
 从右键 Dropdown 打开组件内 Dialog/Drawer 时，先让 Dropdown 完成关闭流程再打开弹层。模板函数 ref 只写普通 `Map` 等非响应式缓存，避免渲染期写响应式状态触发递归更新。
