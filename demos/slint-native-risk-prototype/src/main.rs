@@ -40,9 +40,71 @@ fn dispatch_step(window: &MainWindow, step: &Step) -> Option<bool> {
     }
 }
 
+fn run_loop_smoke(window: &MainWindow) -> anyhow::Result<()> {
+    const CYCLES: usize = 100;
+    let steps = Rc::new(Cell::new(0usize));
+    let alive = Rc::new(Cell::new(false));
+    let started = std::time::Instant::now();
+    schedule_loop_step(window.as_weak(), steps, alive.clone(), CYCLES);
+    slint::run_event_loop()?;
+    eprintln!(
+        "loop-smoke: finished {} create/destroy cycles in {:.1}s",
+        CYCLES,
+        started.elapsed().as_secs_f32()
+    );
+    anyhow::ensure!(
+        alive.get(),
+        "workspace stopped responding during open/close cycling"
+    );
+    Ok(())
+}
+
+fn schedule_loop_step(
+    weak: slint::Weak<MainWindow>,
+    steps: Rc<Cell<usize>>,
+    alive: Rc<Cell<bool>>,
+    cycles: usize,
+) {
+    slint::Timer::single_shot(Duration::from_millis(40), move || {
+        let Some(window) = weak.upgrade() else {
+            eprintln!("loop-smoke: window handle lost at step {}", steps.get());
+            slint::quit_event_loop().expect("quit loop smoke event loop");
+            return;
+        };
+        let step = steps.get();
+        if step >= cycles * 2 {
+            window.invoke_set_active_probe();
+            let weak = weak.clone();
+            slint::Timer::single_shot(Duration::from_millis(120), move || {
+                if let Some(window) = weak.upgrade() {
+                    alive.set(window.invoke_active_probe_matches());
+                }
+                slint::quit_event_loop().expect("quit loop smoke event loop");
+            });
+            return;
+        }
+        if step % 2 == 0 {
+            window.invoke_close_tab(2);
+        } else {
+            window.invoke_open_tool(2);
+        }
+        steps.set(step + 1);
+        if step % 25 == 0 {
+            eprintln!("loop-smoke: step {}", step + 1);
+        }
+        schedule_loop_step(weak, steps, alive, cycles);
+    });
+}
+
 fn main() -> anyhow::Result<()> {
     let window = MainWindow::new()?;
     workspace::Workspace::attach(&window)?;
+
+    if std::env::args().any(|argument| argument == "--loop-smoke") {
+        window.show()?;
+        run_loop_smoke(&window)?;
+        return Ok(());
+    }
 
     if std::env::args().any(|argument| argument == "--state-smoke") {
         window.show()?;

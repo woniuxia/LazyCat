@@ -19,7 +19,8 @@ Slint 1.17.1 的动态标签页在前两条实现路线上都命中过崩溃，�
   当时用非虚拟化 `ScrollView` 规避（该限制仍未解除）。
 
 当前代码走的是第三条路线：每个标签页一个常驻 `ComponentContainer` 槽位，
-切换只改可见性，组件树不重建、不搬家（见 e4）。四条冒烟都必须以零退出通过。
+切换只改可见性，组件树不重建、不搬家（见 e4）。五条冒烟都必须以零退出通过，
+剩余风险边界见 [`evidence/e5-cycling-and-environment.md`](evidence/e5-cycling-and-environment.md)。
 
 ## Run
 
@@ -37,4 +38,5 @@ cargo run -- --startup-smoke   # 启动 + 连续打开 12 个标签页
 cargo run -- --focus-smoke     # 开页/聚焦探针交替序列
 cargo run -- --state-smoke     # 打开->设探针->切走->切回，验证状态保留
 cargo run -- --cycle-smoke     # 设探针->关闭->重开，验证关闭即销毁状态
+cargo run -- --loop-smoke      # 100 次最重页面关闭/重开循环压测（debug 构建约 4-5 分钟）
 ```

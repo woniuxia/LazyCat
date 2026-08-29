@@ -62,8 +62,9 @@ and `Context C` selection on the re-selected page.
   missing virtualized long-list primitive remains a real product gap.
 - The FemtoVG `Unable to create Texture object` panic was observed in E3 under
   repeated rebuilds. This route never rebuilds while a tab stays open, and the
-  single destroy/recreate cycle in `--cycle-smoke` passed, but high-frequency
-  open/close cycling was not stress-tested.
+  single destroy/recreate cycle in `--cycle-smoke` passed; high-frequency
+  cycling is now covered separately by `--loop-smoke` in
+  [`e5-cycling-and-environment.md`](e5-cycling-and-environment.md).
 - `--cycle-smoke` asserts the reopened page shows default state; actual
   component destruction is inferred from the cleared slot factory and the fresh
   instance identity in the unit test, not observed directly.
