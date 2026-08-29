@@ -72,71 +72,90 @@
             ><span>{{ sectionCounts[activeGroup] }}</span>
           </div>
           <el-empty v-if="!visibleItems.length" :description="emptyDescription" :image-size="72" />
-          <button
+          <el-dropdown
             v-for="item in visibleItems"
             :key="item.id"
-            class="follow-up-card"
-            :class="{ selected: selectedId === item.id, processed: processedLabel(item) !== null }"
-            @click="selectItem(item.id)"
+            class="card-menu"
+            trigger="contextmenu"
+            @visible-change="(visible: boolean) => visible && selectItem(item.id)"
+            @command="runCardCommand"
           >
-            <span class="priority-stripe" :class="item.priority.toLowerCase()" aria-hidden="true" />
-            <span class="card-main">
-              <span class="card-title-row">
-                <strong :title="item.title">{{ item.title }}</strong>
-                <el-tag
-                  v-if="processedLabel(item)"
-                  class="processed-tag"
-                  type="info"
-                  size="small"
-                  effect="plain"
-                  >{{ processedLabel(item) }}</el-tag
-                >
-                <el-tag
-                  class="priority-tag"
-                  :class="item.priority.toLowerCase()"
-                  size="small"
-                  effect="plain"
-                  >{{ item.priority }}</el-tag
-                >
-              </span>
-              <span class="card-meta"
-                ><span class="card-review" :class="{ due: isDue(item) }"
-                  ><Calendar /><span>{{
-                    item.attentionStatus === "active"
-                      ? formatDateTime(item.reviewAt)
-                      : resultLabel(item)
-                  }}</span></span
-                ><span class="card-person"><User />{{ item.personName }}</span></span
-              >
-              <span
-                v-if="
-                  item.latestProgress ||
-                  isDue(item) ||
-                  externalDeadlineReached(item) ||
-                  item.links.length
-                "
-                class="card-supporting"
-              >
-                <span
-                  v-if="item.latestProgress"
-                  class="latest-progress"
-                  :title="item.latestProgress.content"
-                  >{{ item.latestProgress.content }}</span
-                >
-                <span class="card-indicators">
-                  <el-tag v-if="externalDeadlineReached(item)" type="danger" size="small" effect="plain"
-                    >已超期</el-tag
+            <button
+              class="follow-up-card"
+              :class="{ selected: selectedId === item.id, processed: processedLabel(item) !== null }"
+              @click="selectItem(item.id)"
+            >
+              <span class="priority-stripe" :class="item.priority.toLowerCase()" aria-hidden="true" />
+              <span class="card-main">
+                <span class="card-title-row">
+                  <strong :title="item.title">{{ item.title }}</strong>
+                  <el-tag
+                    v-if="processedLabel(item)"
+                    class="processed-tag"
+                    type="info"
+                    size="small"
+                    effect="plain"
+                    >{{ processedLabel(item) }}</el-tag
                   >
-                  <el-tag v-if="isDue(item)" type="warning" size="small" effect="plain"
-                    >待复查</el-tag
-                  >
-                  <span v-if="item.links.length" class="link-summary"
-                    ><Link />{{ item.links.length }} 个相关链接</span
+                  <el-tag
+                    class="priority-tag"
+                    :class="item.priority.toLowerCase()"
+                    size="small"
+                    effect="plain"
+                    >{{ item.priority }}</el-tag
                   >
                 </span>
+                <span class="card-meta"
+                  ><span class="card-review" :class="{ due: isDue(item) }"
+                    ><Calendar /><span>{{
+                      item.attentionStatus === "active"
+                        ? formatDateTime(item.reviewAt)
+                        : resultLabel(item)
+                    }}</span></span
+                  ><span class="card-person"><User />{{ item.personName }}</span></span
+                >
+                <span
+                  v-if="
+                    item.latestProgress ||
+                    isDue(item) ||
+                    externalDeadlineReached(item) ||
+                    item.links.length
+                  "
+                  class="card-supporting"
+                >
+                  <span
+                    v-if="item.latestProgress"
+                    class="latest-progress"
+                    :title="item.latestProgress.content"
+                    >{{ item.latestProgress.content }}</span
+                  >
+                  <span class="card-indicators">
+                    <el-tag v-if="externalDeadlineReached(item)" type="danger" size="small" effect="plain"
+                      >已超期</el-tag
+                    >
+                    <el-tag v-if="isDue(item)" type="warning" size="small" effect="plain"
+                      >待复查</el-tag
+                    >
+                    <span v-if="item.links.length" class="link-summary"
+                      ><Link />{{ item.links.length }} 个相关链接</span
+                    >
+                  </span>
+                </span>
               </span>
-            </span>
-          </button>
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                <el-dropdown-item command="todo">创建任务</el-dropdown-item>
+                <el-dropdown-item
+                  v-if="item.attentionStatus === 'active'"
+                  command="snooze"
+                  >稍后提醒</el-dropdown-item
+                >
+                <el-dropdown-item divided class="danger-item" command="delete">删除</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
       </template>
 
@@ -1079,6 +1098,13 @@ async function removeItem() {
 function createTodoDraft() {
   if (selected.value) emit("createTodo", selected.value);
 }
+/** 列表卡片右键菜单：打开时已选中对应条目，动作与详情页「更多操作」一致。 */
+function runCardCommand(command: "edit" | "todo" | "snooze" | "delete") {
+  if (command === "edit") startEdit();
+  else if (command === "todo") createTodoDraft();
+  else if (command === "snooze") void snooze();
+  else void removeItem();
+}
 function formatDateTime(value: string | null) {
   if (!value) return "未设置";
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
@@ -1270,6 +1296,10 @@ defineExpose({ focus, loadItems });
 .follow-up-scroll {
   flex: 1;
   padding-right: 4px;
+}
+.card-menu {
+  display: block;
+  width: 100%;
 }
 .detail-scroll {
   padding: 16px 20px;

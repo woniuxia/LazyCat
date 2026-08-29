@@ -316,8 +316,29 @@ describe("FollowUpPanel", () => {
     app.unmount();
   });
 
-  it("rejects missing required input and keeps the create dialog open", async () => {
+  it("opens the same actions as more-actions from the card context menu", async () => {
     const { app, root } = await mountPanel();
+    const card = cardIncluding(root, "现在复查");
+    card?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    await vi.runAllTimersAsync();
+    await nextTick();
+
+    expect(card?.classList.contains("selected")).toBe(true);
+    const editItem = Array.from(
+      document.body.querySelectorAll<HTMLElement>(".el-dropdown-menu__item"),
+    ).find((entry) => entry.textContent?.trim() === "编辑");
+    if (!editItem) throw new Error("context menu did not render the edit action");
+    editItem.click();
+    await nextTick();
+
+    const dialog = document.body.querySelector<HTMLElement>(".el-dialog");
+    const titleInput = dialog?.querySelector<HTMLInputElement>(".edit-form input");
+    expect(dialog?.textContent).toContain("编辑关注事项");
+    expect(titleInput?.value).toBe("现在复查");
+    app.unmount();
+  });
+
+  it("rejects missing required input and keeps the create dialog open", async () => {    const { app, root } = await mountPanel();
     buttonByText(root, "新增关注事项")?.click();
     await nextTick();
 
