@@ -329,51 +329,52 @@
         </section>
         <section class="form-block">
           <div class="form-block-title">复查安排</div>
-          <el-form-item label="复查时间" :required="!editingEnded" :error="formErrors.reviewAt"
-            ><div class="date-field">
-              <div class="review-date-time">
-                <el-date-picker
-                  v-model="draftReviewDate"
-                  type="date"
-                  value-format="YYYY-MM-DD"
-                  placeholder="选择复查日期"
-                  :disabled="editingEnded"
-                />
-                <el-time-select
-                  v-model="draftReviewTime"
-                  class="follow-up-review-time"
-                  start="00:00"
-                  step="00:15"
-                  end="23:45"
-                  placeholder="选择时间"
-                  :clearable="false"
-                  :disabled="editingEnded || !draftReviewDate"
-                />
-              </div>
-              <div class="review-shortcuts" role="group" aria-label="复查时间快捷选项">
-                <button
-                  v-for="shortcut in shortcuts"
-                  :key="shortcut.days"
-                  type="button"
-                  class="shortcut-chip"
-                  :class="{ active: shortcutActive(shortcut.days) }"
-                  :disabled="editingEnded"
-                  @click="draft.reviewAt = quickReviewAt(shortcut.days)"
-                >
-                  {{ shortcut.label }}
-                </button>
-              </div>
-            </div></el-form-item
-          >
-          <el-form-item label="预计完成时间"
-            ><el-date-picker
-              v-model="draft.expectedCompletionAt"
-              class="block-picker"
-              clearable
-              type="datetime"
-              value-format="YYYY-MM-DDTHH:mm:ssZ"
-              placeholder="可选，留空表示暂不排期"
-          /></el-form-item>
+          <div class="schedule-grid">
+            <el-form-item label="复查时间" :required="!editingEnded" :error="formErrors.reviewAt"
+              ><div class="review-field">
+                <div class="review-date-time">
+                  <el-date-picker
+                    v-model="draftReviewDate"
+                    type="date"
+                    value-format="YYYY-MM-DD"
+                    placeholder="选择复查日期"
+                    :disabled="editingEnded"
+                  />
+                  <el-time-select
+                    v-model="draftReviewTime"
+                    class="follow-up-review-time"
+                    start="00:00"
+                    step="00:15"
+                    end="23:45"
+                    placeholder="选择时间"
+                    :clearable="false"
+                    :disabled="editingEnded || !draftReviewDate"
+                  />
+                </div>
+                <div class="review-shortcuts" role="group" aria-label="复查时间快捷选项">
+                  <button
+                    v-for="shortcut in shortcuts"
+                    :key="shortcut.days"
+                    type="button"
+                    class="shortcut-chip"
+                    :class="{ active: shortcutActive(shortcut.days) }"
+                    :disabled="editingEnded"
+                    @click="draft.reviewAt = quickReviewAt(shortcut.days)"
+                  >
+                    {{ shortcut.label }}
+                  </button>
+                </div>
+              </div></el-form-item
+            ><el-form-item label="预计完成时间"
+              ><el-date-picker
+                v-model="draft.expectedCompletionAt"
+                class="block-picker"
+                clearable
+                type="datetime"
+                value-format="YYYY-MM-DDTHH:mm:ssZ"
+                placeholder="可选，留空表示暂不排期"
+            /></el-form-item>
+          </div>
         </section>
         <section class="form-block">
           <div class="form-block-title">补充信息</div>
@@ -1635,6 +1636,11 @@ defineExpose({ focus, loadItems });
   grid-template-columns: 2fr 1fr;
   gap: 12px;
 }
+.schedule-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 12px;
+}
 .person-field,
 .date-field {
   display: flex;
@@ -1645,12 +1651,27 @@ defineExpose({ focus, loadItems });
 .date-field {
   flex-wrap: wrap;
 }
-.review-date-time {
+/* 生命周期弹窗：日期时间与快捷按钮同行 */
+.date-field .review-date-time {
   display: grid;
   grid-template-columns: minmax(170px, 1fr) 112px;
   gap: 8px;
   min-width: 300px;
   flex: 1;
+}
+/* 新增/编辑弹窗：日期框收窄、紧贴时间框，快捷选项换行置于下方 */
+.review-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+}
+.review-field .review-date-time {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 106px;
+  gap: 6px;
+  width: 100%;
 }
 .review-date-time .el-date-editor,
 .review-date-time .el-select {
@@ -1751,7 +1772,8 @@ defineExpose({ focus, loadItems });
   min-width: 88px;
 }
 @media (max-width: 540px) {
-  .form-grid {
+  .form-grid,
+  .schedule-grid {
     grid-template-columns: 1fr;
   }
 }
