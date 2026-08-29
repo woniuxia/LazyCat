@@ -1,3 +1,4 @@
+mod base64;
 mod workspace;
 
 use std::{cell::Cell, rc::Rc, time::Duration};

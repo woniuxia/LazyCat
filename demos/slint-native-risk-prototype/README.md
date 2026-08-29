@@ -22,6 +22,19 @@ Slint 1.17.1 的动态标签页在前两条实现路线上都命中过崩溃，�
 切换只改可见性，组件树不重建、不搬家（见 e4）。五条冒烟都必须以零退出通过，
 剩余风险边界见 [`evidence/e5-cycling-and-environment.md`](evidence/e5-cycling-and-environment.md)。
 
+## B 阶段试点：真实工具接入（2026-08-29）
+
+目录第 7 项 "Base64 tool" 已从合成页（`Base64Tool inherits TextTool`）替换为
+真实实现：输入 → 实时编解码 → 复制输出，解码方向按主仓 `base64.ts` 的判型
+逻辑自动选择 Standard/URL-safe 并对非法输入报错。行为基准与集成摩擦记录见
+[`evidence/e6-real-tool-pilot.md`](evidence/e6-real-tool-pilot.md)。
+
+试点新增两个依赖（Slint 保持 `=1.17.1` 不变）：`base64 0.22`（对齐主仓
+Tauri 后端的编解码引擎口径）与 `arboard`（系统剪贴板，文本模式）。
+`tool_builder!` 宏因此增加了第 4 个可选参数：页面创建后的逐实例 setup 钩子，
+用于附加 `compute`/`copy-output` 回调——Slint 的 global 按组件实例隔离，
+MainWindow 级别实现不了容器内页面的回调。
+
 ## Run
 
 ```powershell

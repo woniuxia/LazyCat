@@ -26,6 +26,25 @@ export struct PageSlot {
     factory: component-factory,
 }
 
+export enum Base64Direction {
+    encode,
+    decode
+}
+
+export enum Base64Variant {
+    none,
+    standard,
+    url-safe
+}
+
+// resolved-kind：解码方向判型/决策出的字母表；none 表示不同步变体开关
+// （编码方向或判型失败）。
+export struct Base64Result {
+    output: string,
+    error: string,
+    resolved-kind: Base64Variant,
+}
+
 export global PageState {
     in-out property <string> draft;
     in-out property <int> selection-index;
@@ -179,8 +198,122 @@ export component TaskListTool inherits ListTool {
     tool-title: "Task list";
 }
 
-export component Base64Tool inherits TextTool {
-    tool-title: "Base64 editor";
+// B 阶段试点：第一个真实工具页（替代原合成 Base64Tool inherits TextTool）。
+// 输入 -> 实时编解码 -> 复制输出，非法输入在解码方向给出错误反馈。
+// 与合成页的差异：状态（输入/方向/变体）由页面自持，不再走 PageState.draft；
+// 仅 focus-request 仍两线绑定 PageState 以保持聚焦探针语义与 global 实例化。
+export component Base64Tool inherits Window {
+    in property <string> tool-title: "Base64 tool";
+    in-out property <int> focus-request <=> PageState.focus-request;
+    changed focus-request => { input-edit.focus(); }
+
+    in-out property <string> input-text;
+    in-out property <string> output-text;
+    in-out property <string> error-text;
+    in-out property <string> copy-feedback;
+    in-out property <bool> url-safe: false;
+    in-out property <Base64Direction> direction: Base64Direction.encode;
+    // 用户最近一次显式选择的变体；输入清空时复位为 none。
+    in-out property <Base64Variant> manual-choice: Base64Variant.none;
+
+    callback compute(string, Base64Direction, bool, Base64Variant) -> Base64Result;
+    callback copy-output(string) -> string;
+
+    function run-compute() {
+        let result = root.compute(root.input-text, root.direction, root.url-safe, root.manual-choice);
+        root.output-text = result.output;
+        root.error-text = result.error;
+        root.copy-feedback = "";
+        if (result.resolved-kind != Base64Variant.none) {
+            root.url-safe = result.resolved-kind == Base64Variant.url-safe;
+        }
+    }
+
+    changed input-text => {
+        if (root.input-text == "") {
+            root.manual-choice = Base64Variant.none;
+        }
+        root.run-compute();
+    }
+
+    PageFrame {
+        title: root.tool-title;
+        VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                Button {
+                    text: "编码";
+                    primary: root.direction == Base64Direction.encode;
+                    clicked => {
+                        root.direction = Base64Direction.encode;
+                        root.run-compute();
+                    }
+                }
+                Button {
+                    text: "解码";
+                    primary: root.direction == Base64Direction.decode;
+                    clicked => {
+                        root.direction = Base64Direction.decode;
+                        root.run-compute();
+                    }
+                }
+                Button {
+                    text: "Standard";
+                    primary: !root.url-safe;
+                    clicked => {
+                        root.url-safe = false;
+                        root.manual-choice = Base64Variant.standard;
+                        root.run-compute();
+                    }
+                }
+                Button {
+                    text: "URL-safe";
+                    primary: root.url-safe;
+                    clicked => {
+                        root.url-safe = true;
+                        root.manual-choice = Base64Variant.url-safe;
+                        root.run-compute();
+                    }
+                }
+                Text {
+                    text: root.copy-feedback;
+                    color: #188038;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Button {
+                    text: "复制结果";
+                    clicked => {
+                        if (root.output-text != "") {
+                            root.copy-feedback = root.copy-output(root.output-text);
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                vertical-stretch: 1;
+                input-edit := TextEdit {
+                    text <=> root.input-text;
+                    wrap: word-wrap;
+                    min-height: 200px;
+                    horizontal-stretch: 1;
+                }
+                TextEdit {
+                    text: root.output-text;
+                    read-only: true;
+                    wrap: word-wrap;
+                    min-height: 200px;
+                    horizontal-stretch: 1;
+                }
+            }
+            if root.error-text != "": Text {
+                text: root.error-text;
+                color: #b3261e;
+            }
+        }
+    }
 }
 
 export component HeaderFormTool inherits FormTool {

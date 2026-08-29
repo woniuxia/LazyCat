@@ -4,9 +4,9 @@ use anyhow::{Context, Result};
 use slint::{ComponentFactory, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{
-    Base64Tool, CronTool, EnvironmentTool, FormTool, HeaderFormTool, HistoryTool, ListTool,
-    MainWindow, MarkdownTool, PageSlot, PageState, SnippetListTool, TabInfo, TaskListTool,
-    TextDiffTool, TextTool, ToolInfo,
+    Base64Direction, Base64Result, Base64Tool, Base64Variant, CronTool, EnvironmentTool,
+    FormTool, HeaderFormTool, HistoryTool, ListTool, MainWindow, MarkdownTool, PageSlot,
+    PageState, SnippetListTool, TabInfo, TaskListTool, TextDiffTool, TextTool, ToolInfo,
 };
 
 struct ToolView {
@@ -20,6 +20,12 @@ struct ToolView {
 
 macro_rules! tool_builder {
     ($function:ident, $component:ty, $draft:literal) => {
+        tool_builder!($function, $component, $draft, |_| {});
+    };
+    // 第 4 参为页面创建后的逐实例 setup 钩子（B 试点新增）：真实工具页需要在
+    // factory 创建组件时附加 compute/copy 等回调；Slint 的 global 是每组件实例
+    // 一份，MainWindow 级别的回调实现覆盖不到 ComponentContainer 内的页面。
+    ($function:ident, $component:ty, $draft:literal, $setup:expr) => {
         fn $function() -> Result<ToolView> {
             let current = Rc::new(RefCell::new(None));
             let factory_current = current.clone();
@@ -30,6 +36,7 @@ macro_rules! tool_builder {
                 identity: Rc::new(()),
                 factory: ComponentFactory::new(move |_| {
                     let view = <$component>::new().ok()?;
+                    ($setup)(&view);
                     *factory_current.borrow_mut() = Some(view.as_weak());
                     Some(view)
                 }),
@@ -85,7 +92,49 @@ tool_builder!(build_logs, ListTool, "Filter rows");
 tool_builder!(build_diff, TextDiffTool, "Left and right text draft");
 tool_builder!(build_cron, CronTool, "0 0 * * *");
 tool_builder!(build_tasks, TaskListTool, "Filter tasks");
-tool_builder!(build_base64, Base64Tool, "SGVsbG8gTGF6eUNhdA==");
+// B 试点：真实 Base64 页面。compute 把 UI 回调映射到 crate::base64 纯函数，
+// copy 用 arboard 写系统剪贴板；两者都必须逐实例附加（见宏说明）。
+// UI 回调 → 纯函数的协议映射。单独成函数以便单元测试钉住 enum 协议语义。
+fn base64_compute(
+    input: SharedString,
+    direction: Base64Direction,
+    url_safe: bool,
+    manual_choice: Base64Variant,
+) -> Base64Result {
+    let direction = if direction == Base64Direction::Decode {
+        crate::base64::Direction::Decode
+    } else {
+        crate::base64::Direction::Encode
+    };
+    let manual_choice = match manual_choice {
+        Base64Variant::Standard => Some(crate::base64::ResolvedKind::Standard),
+        Base64Variant::UrlSafe => Some(crate::base64::ResolvedKind::UrlSafe),
+        Base64Variant::None => None,
+    };
+    let outcome = crate::base64::run(&input, direction, url_safe, manual_choice);
+    Base64Result {
+        output: outcome.output.into(),
+        error: outcome.error.unwrap_or_default().into(),
+        resolved_kind: match outcome.resolved_kind {
+            Some(crate::base64::ResolvedKind::Standard) => Base64Variant::Standard,
+            Some(crate::base64::ResolvedKind::UrlSafe) => Base64Variant::UrlSafe,
+            None => Base64Variant::None,
+        },
+    }
+}
+
+tool_builder!(
+    build_base64,
+    Base64Tool,
+    "SGVsbG8gTGF6eUNhdA==",
+    |view: &Base64Tool| {
+        view.on_compute(base64_compute);
+        view.on_copy_output(|text| match copy_text_to_clipboard(&text) {
+            Ok(()) => "已复制到剪贴板".into(),
+            Err(error) => format!("复制失败: {error}").into(),
+        });
+    }
+);
 tool_builder!(build_headers, HeaderFormTool, "Accept: application/json");
 tool_builder!(build_snippets, SnippetListTool, "Filter snippets");
 tool_builder!(build_markdown, MarkdownTool, "# Prototype note");
@@ -130,8 +179,8 @@ const TOOL_DEFINITIONS: [ToolDefinition; 12] = [
         build: build_tasks,
     },
     ToolDefinition {
-        title: "Base64 editor",
-        kind: "text",
+        title: "Base64 tool",
+        kind: "base64",
         build: build_base64,
     },
     ToolDefinition {
@@ -371,6 +420,12 @@ impl Workspace {
     }
 }
 
+fn copy_text_to_clipboard(text: &str) -> Result<(), String> {
+    arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_text(text.to_owned()))
+        .map_err(|error| error.to_string())
+}
+
 fn apply_slot_change(slots: &VecModel<PageSlot>, change: SlotChange) {
     match change {
         SlotChange::Assign { slot, factory } => slots.set_row_data(slot, PageSlot { factory }),
@@ -422,8 +477,41 @@ fn sync_window(window: &MainWindow, state: &WorkspaceState) {
 mod tests {
     use std::rc::Rc;
 
-    use super::{TOOL_DEFINITIONS, WorkspaceState, sync_window};
-    use crate::MainWindow;
+    use super::{TOOL_DEFINITIONS, WorkspaceState, base64_compute, sync_window};
+    use crate::{Base64Direction, Base64Variant, MainWindow};
+
+    #[test]
+    fn base64_compute_maps_ui_protocol_to_outcome() {
+        // 编码：变体是参数，不同步开关。
+        let result = base64_compute(
+            "hello".into(),
+            Base64Direction::Encode,
+            false,
+            Base64Variant::UrlSafe,
+        );
+        assert_eq!(result.output, "aGVsbG8=");
+        assert_eq!(result.resolved_kind, Base64Variant::None);
+
+        // 解码：判型 Standard 优先于当前开关，并要求同步。
+        let result = base64_compute(
+            "Zg==".into(),
+            Base64Direction::Decode,
+            true,
+            Base64Variant::UrlSafe,
+        );
+        assert_eq!(result.output, "f");
+        assert_eq!(result.resolved_kind, Base64Variant::Standard);
+
+        // 解码非法输入：错误文案与主仓后端同构，输出清空。
+        let result = base64_compute(
+            "hello".into(),
+            Base64Direction::Decode,
+            false,
+            Base64Variant::None,
+        );
+        assert_eq!(result.output, "");
+        assert!(result.error.starts_with("base64 decode failed: "));
+    }
 
     #[test]
     fn workspace_keeps_pages_alive_until_close() {
