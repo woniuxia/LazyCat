@@ -372,7 +372,6 @@ $tauriConfigPath = Join-Path $tauriRoot "tauri.conf.json"
 $offlineConfigPath = Join-Path $tauriRoot "tauri.conf.release-offline.tmp.json"
 $outDir = Join-Path $repoRoot "dist/releases/$Tag"
 $stageLiteDir = Join-Path $outDir "_stage_portable_lite"
-$stageFullDir = Join-Path $outDir "_stage_portable_full"
 
 Push-Location $repoRoot
 try {
@@ -413,7 +412,6 @@ try {
 
   $baseName = "Lazycat_${appVersion}_x64"
   $portableLiteZip = Join-Path $outDir "${baseName}_portable-lite.zip"
-  $portableFullZip = Join-Path $outDir "${baseName}_portable-full.zip"
   $setupLiteExe = Join-Path $outDir "${baseName}_setup-lite.exe"
   $setupFullExe = Join-Path $outDir "${baseName}_setup-full.exe"
   $shaFile = Join-Path $outDir "SHA256SUMS.txt"
@@ -421,7 +419,7 @@ try {
   $artifacts = @($portableLiteZip)
   $runtimeDir = $null
   if ($AllPackages) {
-    $artifacts = @($setupLiteExe, $setupFullExe, $portableLiteZip, $portableFullZip)
+    $artifacts = @($setupLiteExe, $setupFullExe, $portableLiteZip)
     $runtimeDir = Get-ChildItem -Path (Join-Path $tauriRoot "WebView2") -Directory -Filter "Microsoft.WebView2.FixedVersionRuntime.*" | Select-Object -First 1
     if (-not $runtimeDir) {
       throw "WebView2 Fixed Runtime not found under $tauriRoot\WebView2. Required for integrated package."
@@ -466,22 +464,13 @@ try {
       $nsisDir = Join-Path $releaseDir "nsis/x64"
       New-LiteNsisFromFull -NsisDir $nsisDir -OutputPath $setupLiteExe
 
-      Write-Host "[package] Build lite and full portable zip packages..."
-      foreach ($dir in @($stageLiteDir, $stageFullDir)) {
-        Remove-PathIfExists -Path $dir
-        New-Item -ItemType Directory -Path $dir | Out-Null
-      }
+      Write-Host "[package] Build lite portable zip package..."
+      Remove-PathIfExists -Path $stageLiteDir
+      New-Item -ItemType Directory -Path $stageLiteDir | Out-Null
 
       Copy-PortableFiles -ReleaseDir $releaseDir -StageDir $stageLiteDir
-      Copy-PortableFiles -ReleaseDir $releaseDir -StageDir $stageFullDir
-      Copy-Item -Path $runtimeDir.FullName -Destination (Join-Path $stageFullDir $runtimeDir.Name) -Recurse -Force
-
       New-Zip -ZipPath $portableLiteZip -SourceDir $stageLiteDir
-      New-Zip -ZipPath $portableFullZip -SourceDir $stageFullDir
-
-      foreach ($dir in @($stageLiteDir, $stageFullDir)) {
-        Remove-PathIfExists -Path $dir
-      }
+      Remove-PathIfExists -Path $stageLiteDir
     }
     else {
       Write-Host "[build] Build desktop runtime without installer bundles..."
@@ -590,7 +579,6 @@ try {
 finally {
   Remove-PathIfExists -Path $stageLiteDir
   if ($AllPackages) {
-    Remove-PathIfExists -Path $stageFullDir
     if (Test-Path $offlineConfigPath) {
       Remove-Item -Force $offlineConfigPath
     }

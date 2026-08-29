@@ -27,7 +27,6 @@
 | 轻量安装包 | `Lazycat_x.y.z_x64_setup-lite.exe`    | 需联网安装 WebView2           |
 | 离线安装包 | `Lazycat_x.y.z_x64_setup-full.exe`    | 内含 WebView2，离线可用       |
 | 轻量便携版 | `Lazycat_x.y.z_x64_portable-lite.zip` | 解压即用，需系统已有 WebView2 |
-| 离线便携版 | `Lazycat_x.y.z_x64_portable-full.zip` | 解压即用，离线可用            |
 
 系统要求：Windows 10+
 
@@ -227,7 +226,7 @@ pnpm dev
 | `pnpm build:win`                      | 构建 Windows NSIS 安装包                                                   |
 | `pnpm build:portable`                 | 构建 Windows 便携版                                                        |
 | `pnpm release:win -- -Tag vX.Y.Z`     | 默认构建 lite portable、生成 SHA256、推送 tag 并上传 GitHub Release        |
-| `pnpm release:all:win -- -Tag vX.Y.Z` | 构建 lite/full 安装包与绿色包、生成 SHA256、推送 tag 并上传 GitHub Release |
+| `pnpm release:all:win -- -Tag vX.Y.Z` | 构建 lite/full 安装包与 lite 便携包、生成 SHA256、推送 tag 并上传 GitHub Release |
 
 ## 参与贡献
 

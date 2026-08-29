@@ -8,7 +8,7 @@
 
 - 用户只说“打包”或“本地打包”：`pnpm package:win`，生成 lite portable zip 与 SHA256，不上传。
 - 正式默认 Release：`pnpm release:win -- -Tag vX.Y.Z`，发布 lite portable。
-- 完整四包：`pnpm release:all:win -- -Tag vX.Y.Z`。
+- 完整发布（lite/full 安装包 + lite 便携包）：`pnpm release:all:win -- -Tag vX.Y.Z`。
 - 明确要求 NSIS 安装包：`pnpm build:win`。
 
 `build:portable` 是历史命名，当前底层仍走 NSIS；不要把它当作默认 zip 入口。桌面交付必须通过 Tauri build 嵌入前端资源，不用裸 `cargo build --release` 作为可运行产物。
@@ -17,9 +17,9 @@
 
 统一根 `package.json`、桌面 `package.json`、`Cargo.toml`、`tauri.conf.json` 四处版本；tag 固定为 `v<version>`。先查本地和远端 tag，再从 `main` 干净工作区执行。版本变更与脚本修复先提交并推送 `origin/main`。
 
-## 默认 lite 与完整四包
+## 默认 lite 与完整发布包
 
-`release-all-win.ps1` 默认 `tauri build --no-bundle` 并只处理 lite portable；`-AllPackages` 才构建 lite/full 安装包和绿色包。产物集合驱动缺失检查、SHA256 与上传，不能扫描目录把历史文件误传。
+`release-all-win.ps1` 默认 `tauri build --no-bundle` 并只处理 lite portable；`-AllPackages` 才构建 lite/full 安装包和 lite 便携包。产物集合驱动缺失检查、SHA256 与上传，不能扫描目录把历史文件误传。
 
 ## 中断恢复
 

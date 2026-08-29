@@ -70,10 +70,10 @@ Project-specific routing for specs, tickets, diagnosis, implementation, and revi
 | `pnpm package:win`                         | 默认本地打包：lite portable zip + SHA256，不上传 |
 | `pnpm build:win`                           | 明确要求 NSIS 安装包                             |
 | `pnpm release:win -- -Tag vX.Y.Z`          | 正式 GitHub Release，默认 lite portable          |
-| `pnpm release:all:win -- -Tag vX.Y.Z`      | 正式 GitHub Release，完整四包                    |
+| `pnpm release:all:win -- -Tag vX.Y.Z`      | 正式 GitHub Release，lite/full 安装包与 lite 便携包 |
 
 - 用户只说“打包”或“本地打包”时，必须执行 `pnpm package:win`。
-- 便携包优先交付 zip。需要完整四包才用 `release:all:win`。
+- 便携包优先交付 zip。需要安装包或正式发布完整包集才用 `release:all:win`。
 - 桌面应用交付必须通过 Tauri build 嵌入前端资源，不能用裸 `cargo build --release` 代替。
 
 ## 5. 经验索引
