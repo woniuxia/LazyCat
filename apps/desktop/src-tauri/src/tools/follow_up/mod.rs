@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -157,7 +157,7 @@ fn item_create(conn: &mut Connection, payload: &Value) -> Result<Value, String> 
         .map_err(db_error("begin create transaction"))?;
     tx.execute(
         "INSERT INTO follow_up_items(title,description,expected_outcome,priority,person_id,person_name_snapshot,review_at,expected_completion_at,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9)",
-        params![title, optional_text(payload,"description"), optional_text(payload,"expectedOutcome"), priority, person_id, person_name, review_at, optional_timestamp(payload,"expectedCompletionAt")?, now],
+        params![title, optional_text(payload,"description"), optional_text(payload,"expectedOutcome"), priority, person_id, person_name, review_at, optional_completion_date(payload,"expectedCompletionAt")?, now],
     ).map_err(db_error("insert follow-up item"))?;
     let id = tx.last_insert_rowid();
     replace_links(&tx, id, payload.get("links"))?;
@@ -183,7 +183,7 @@ fn item_update(conn: &mut Connection, payload: &Value) -> Result<Value, String> 
         .map_err(db_error("begin update transaction"))?;
     let changed = tx.execute(
         "UPDATE follow_up_items SET title=?1,description=?2,expected_outcome=?3,priority=?4,person_id=?5,person_name_snapshot=?6,snooze_until=CASE WHEN review_at IS NOT ?7 THEN NULL ELSE snooze_until END,last_notified_review_at=CASE WHEN review_at IS NOT ?7 THEN NULL ELSE last_notified_review_at END,review_at=?7,expected_completion_at=?8,updated_at=?9 WHERE id=?10",
-        params![title, optional_text(payload,"description"), optional_text(payload,"expectedOutcome"), priority, person_id, person_name, review_at, optional_timestamp(payload,"expectedCompletionAt")?, now, id],
+        params![title, optional_text(payload,"description"), optional_text(payload,"expectedOutcome"), priority, person_id, person_name, review_at, optional_completion_date(payload,"expectedCompletionAt")?, now, id],
     ).map_err(db_error("update follow-up item"))?;
     ensure_changed(changed, id)?;
     replace_links(&tx, id, payload.get("links"))?;
@@ -524,6 +524,19 @@ fn optional_timestamp(payload: &Value, key: &str) -> Result<Option<String>, Stri
         .map(|date| Some(date.with_timezone(&Utc).to_rfc3339()))
         .map_err(|_| format!("{key} must be an RFC3339 timestamp"))
 }
+/// 预计完成时间为纯日期（YYYY-MM-DD，原样存储，语义由前端按当天结束判断到期）或 RFC3339 时间戳。
+fn optional_completion_date(payload: &Value, key: &str) -> Result<Option<String>, String> {
+    let value = optional_text(payload, key);
+    if value.is_empty() {
+        return Ok(None);
+    };
+    if let Ok(date) = NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
+        return Ok(Some(date.format("%Y-%m-%d").to_string()));
+    }
+    DateTime::parse_from_rfc3339(&value)
+        .map(|date| Some(date.with_timezone(&Utc).to_rfc3339()))
+        .map_err(|_| format!("{key} must be a YYYY-MM-DD date or an RFC3339 timestamp"))
+}
 fn priority(payload: &Value) -> Result<String, String> {
     let value = payload
         .get("priority")
@@ -750,6 +763,45 @@ mod tests {
             )
             .unwrap();
         assert_eq!(reset, (None, None));
+    }
+
+    #[test]
+    fn expected_completion_accepts_date_only_and_legacy_timestamps() {
+        let mut conn = test_conn();
+        let item = execute_with_conn(
+            &mut conn,
+            "item_create",
+            &json!({
+                "title":"确认接口进度",
+                "personId":1,
+                "reviewAt":"2026-08-18T01:00:00Z",
+                "links":[],
+                "expectedCompletionAt":"2026-08-20"
+            }),
+        )
+        .unwrap();
+        assert_eq!(item["expectedCompletionAt"], "2026-08-20");
+
+        let base = json!({
+            "id":item["id"],
+            "title":"确认接口进度",
+            "personId":1,
+            "reviewAt":"2026-08-18T01:00:00Z",
+            "links":[]
+        });
+        let mut updated = base.clone();
+        updated["expectedCompletionAt"] = json!("2026-08-21T09:00:00+08:00");
+        let updated = execute_with_conn(&mut conn, "item_update", &updated).unwrap();
+        assert_eq!(updated["expectedCompletionAt"], "2026-08-21T01:00:00+00:00");
+
+        let mut cleared = updated.clone();
+        cleared["expectedCompletionAt"] = json!("");
+        let cleared = execute_with_conn(&mut conn, "item_update", &cleared).unwrap();
+        assert_eq!(cleared["expectedCompletionAt"], Value::Null);
+
+        let mut invalid = cleared.clone();
+        invalid["expectedCompletionAt"] = json!("2026/08/21");
+        assert!(execute_with_conn(&mut conn, "item_update", &invalid).is_err());
     }
 
     #[test]
