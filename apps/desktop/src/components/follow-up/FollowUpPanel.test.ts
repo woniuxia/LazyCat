@@ -93,7 +93,7 @@ function buttonIncluding(container: ParentNode, text: string) {
 }
 
 function sectionButton(root: HTMLElement, label: string) {
-  return Array.from(root.querySelectorAll<HTMLButtonElement>(".section-button")).find((button) =>
+  return Array.from(root.querySelectorAll<HTMLButtonElement>(".section-card")).find((button) =>
     button.textContent?.includes(label),
   );
 }
@@ -184,20 +184,20 @@ describe("FollowUpPanel", () => {
 
   it("defaults to all items and switches to a review group", async () => {
     const { app, root } = await mountPanel();
-    const sectionButtons = Array.from(root.querySelectorAll<HTMLButtonElement>(".section-button"));
-    expect(sectionButtons[0]?.textContent).toContain("全部");
-    expect(sectionButtons[0]?.textContent).toContain("4");
-    expect(sectionButtons[0]?.classList.contains("active")).toBe(true);
+    const sectionCards = Array.from(root.querySelectorAll<HTMLButtonElement>(".section-card"));
+    expect(sectionCards[0]?.textContent).toContain("全部");
+    expect(sectionCards[0]?.textContent).toContain("4");
+    expect(sectionCards[0]?.classList.contains("active")).toBe(true);
     expect(root.textContent).toContain("待复查");
     expect(root.textContent).toContain("现在复查");
     expect(root.textContent).toContain("以后事项");
     expect(root.textContent).toContain("已结束事项");
     expect(root.textContent).toContain("等待最终确认");
-    expect(root.textContent).toContain("外部期限已到");
+    expect(root.textContent).toContain("已超期");
     const firstCard = root.querySelector(".follow-up-card");
     expect(firstCard?.querySelector(".card-title-row > .priority-tag")?.textContent).toBe("P0");
     expect(firstCard?.querySelector(".card-supporting .el-tag--danger")?.textContent).toBe(
-      "外部期限已到",
+      "已超期",
     );
     expect(firstCard?.querySelector(".card-supporting .el-tag--warning")?.textContent).toBe(
       "待复查",
@@ -209,6 +209,33 @@ describe("FollowUpPanel", () => {
     await nextTick();
     expect(root.textContent).toContain("以后事项");
     expect(root.querySelector(".follow-up-scroll")?.textContent).not.toContain("现在复查");
+    app.unmount();
+  });
+
+  it("shows only active overdue items in the overdue view and toggles back to all", async () => {
+    const endedOverdue = {
+      ...followUp(5, "已结束逾期", null, "2026-08-17T10:00:00+08:00"),
+      expectedCompletionAt: "2026-08-10T09:00:00+08:00",
+    };
+    bridge.invoke.mockImplementation((channel: string) => {
+      if (channel === "tool:todo:assignee-list")
+        return Promise.resolve({ items: [{ id: 1, name: "张三", createdAt: "", updatedAt: "" }] });
+      if (channel === "tool:follow-up:item-list") return Promise.resolve([...items, endedOverdue]);
+      return Promise.resolve({ ok: true });
+    });
+
+    const { app, root } = await mountPanel();
+    const overdueCard = sectionButton(root, "已超期");
+    expect(overdueCard?.textContent).toContain("1");
+    overdueCard?.click();
+    await nextTick();
+    const list = root.querySelector(".follow-up-scroll")?.textContent ?? "";
+    expect(list).toContain("现在复查");
+    expect(list).not.toContain("已结束逾期");
+    expect(list).not.toContain("近期事项");
+    sectionButton(root, "已超期")?.click();
+    await nextTick();
+    expect(root.querySelector(".follow-up-scroll")?.textContent).toContain("近期事项");
     app.unmount();
   });
 

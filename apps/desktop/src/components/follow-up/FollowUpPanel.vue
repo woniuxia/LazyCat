@@ -8,16 +8,22 @@
       <template #switch><slot name="view-switch" /></template>
       <template #sidebar>
         <div class="follow-up-sidebar-content">
-          <button
-            v-for="section in sections"
-            :key="section.key"
-            class="section-button"
-            :class="{ active: activeGroup === section.key }"
-            @click="activeGroup = section.key"
-          >
-            <span>{{ section.label }}</span
-            ><span class="section-count">{{ sectionCounts[section.key] }}</span>
-          </button>
+          <div class="section-grid">
+            <button
+              v-for="section in sections"
+              :key="section.key"
+              class="section-card"
+              :class="{
+                active: activeGroup === section.key,
+                'tone-warning': section.key === 'due' && sectionCounts.due > 0,
+                'tone-danger': section.key === 'overdue' && sectionCounts.overdue > 0,
+              }"
+              @click="selectSection(section.key)"
+            >
+              <span class="section-number">{{ sectionCounts[section.key] }}</span>
+              <span class="section-label">{{ section.label }}</span>
+            </button>
+          </div>
           <div class="sidebar-filter-title">筛选</div>
           <el-select v-model="filters.personId" clearable placeholder="全部责任人" size="small">
             <el-option
@@ -117,12 +123,8 @@
                   >{{ item.latestProgress.content }}</span
                 >
                 <span class="card-indicators">
-                  <el-tag
-                    v-if="externalDeadlineReached(item)"
-                    type="danger"
-                    size="small"
-                    effect="plain"
-                    >外部期限已到</el-tag
+                  <el-tag v-if="externalDeadlineReached(item)" type="danger" size="small" effect="plain"
+                    >已超期</el-tag
                   >
                   <el-tag v-if="isDue(item)" type="warning" size="small" effect="plain"
                     >待复查</el-tag
@@ -521,7 +523,7 @@ const emit = defineEmits<{
   createTodo: [item: FollowUpItem];
   dueCountChange: [count: number];
 }>();
-type FollowUpSectionKey = "all" | FollowUpGroup;
+type FollowUpSectionKey = "all" | FollowUpGroup | "overdue";
 let reminderUnlisten: UnlistenFn | null = null;
 let loadSequence = 0;
 let quickInputMutationQueue = Promise.resolve();
@@ -556,6 +558,7 @@ const sections: ReadonlyArray<{ key: FollowUpSectionKey; label: string }> = [
   { key: "soon", label: "近期复查" },
   { key: "later", label: "以后复查" },
   { key: "ended", label: "已结束" },
+  { key: "overdue", label: "已超期" },
 ];
 const groups = computed(() => groupFollowUpItems(items.value));
 const allItems = computed(() => [
@@ -564,23 +567,37 @@ const allItems = computed(() => [
   ...groups.value.later,
   ...groups.value.ended,
 ]);
+function isOverdue(item: FollowUpItem) {
+  return item.attentionStatus === "active" && externalDeadlineReached(item);
+}
+const overdueItems = computed(() =>
+  items.value
+    .filter(isOverdue)
+    .sort(
+      (a, b) =>
+        new Date(a.reviewAt ?? 0).getTime() - new Date(b.reviewAt ?? 0).getTime() || a.id - b.id,
+    ),
+);
 const sectionCounts = computed<Record<FollowUpSectionKey, number>>(() => ({
   all: allItems.value.length,
   due: groups.value.due.length,
   soon: groups.value.soon.length,
   later: groups.value.later.length,
   ended: groups.value.ended.length,
+  overdue: overdueItems.value.length,
 }));
-const visibleItems = computed(() =>
-  activeGroup.value === "all"
-    ? allItems.value
-    : mergeProcessedFollowUpItems(
-        groups.value[activeGroup.value],
-        items.value,
-        processedMarks.value,
-      ),
-);
+const visibleItems = computed(() => {
+  if (activeGroup.value === "all") return allItems.value;
+  const groupItems =
+    activeGroup.value === "overdue"
+      ? overdueItems.value
+      : groups.value[activeGroup.value as FollowUpGroup];
+  return mergeProcessedFollowUpItems(groupItems, items.value, processedMarks.value);
+});
 const selected = computed(() => items.value.find((item) => item.id === selectedId.value) ?? null);
+function selectSection(key: FollowUpSectionKey) {
+  activeGroup.value = key === "overdue" && activeGroup.value === "overdue" ? "all" : key;
+}
 const activeGroupLabel = computed(
   () => sections.find((section) => section.key === activeGroup.value)?.label ?? "",
 );
@@ -810,12 +827,17 @@ async function submitLifecycle() {
 }
 
 /**
- * 就地已处理：保存后事项若离开当前分组，不切换视图，改为就地淡化标记；
- * 若保存后仍留在（或回到）当前分组，则清除标记按真实分组呈现。
+ * 就地已处理：保存后事项若离开当前视图，不切换视图，改为就地淡化标记；
+ * 若保存后仍留在（或回到）当前视图，则清除标记按真实分组呈现。
+ * 已超期是过滤视图而非分组，离开与否按"仍在关注且已超期"判断。
  */
+function viewContains(item: FollowUpItem) {
+  if (activeGroup.value === "overdue") return isOverdue(item);
+  return followUpGroup(item) === activeGroup.value;
+}
 function markProcessedAfterSave(itemId: number, mark: FollowUpProcessedMark) {
   const current = items.value.find((item) => item.id === itemId);
-  if (current && activeGroup.value !== "all" && followUpGroup(current) !== activeGroup.value)
+  if (current && activeGroup.value !== "all" && !viewContains(current))
     processedMarks.value.set(itemId, mark);
   else processedMarks.value.delete(itemId);
 }
@@ -1102,28 +1124,62 @@ defineExpose({ focus, loadItems });
   flex-direction: column;
   gap: 8px;
 }
-.section-button {
-  border: 0;
-  background: transparent;
-  display: flex;
-  justify-content: space-between;
-  padding: 9px 10px;
-  border-radius: 6px;
-  color: var(--lc-text-secondary);
-  cursor: pointer;
+.section-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
-.section-button:hover,
-.section-button.active {
+.section-card {
+  border: 1px solid var(--lc-border-subtle);
+  background: var(--lc-surface-2);
+  border-radius: 6px;
+  padding: 10px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease;
+}
+.section-card:hover {
+  border-color: var(--lc-accent);
+}
+.section-card.active {
   background: var(--lc-accent-dim);
+  border-color: var(--lc-accent);
+}
+.section-card.active .section-label {
   color: var(--lc-accent);
 }
-.section-count {
+.section-number {
+  font-family: var(--lc-font-display);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--lc-text);
   font-variant-numeric: tabular-nums;
 }
-.sidebar-filter-title {
-  font-size: 12px;
+.section-label {
+  font-family: var(--lc-font-body);
+  font-size: 11px;
   color: var(--lc-text-muted);
-  margin: 14px 8px 2px;
+  letter-spacing: 0.3px;
+}
+.section-card.tone-warning .section-number {
+  color: var(--lc-warning);
+}
+.section-card.tone-danger .section-number {
+  color: var(--lc-danger);
+}
+.sidebar-filter-title {
+  font-family: var(--lc-font-display);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--lc-text-muted);
+  letter-spacing: 0.8px;
+  margin: 6px 2px 0;
 }
 .follow-up-toolbar {
   width: 100%;
