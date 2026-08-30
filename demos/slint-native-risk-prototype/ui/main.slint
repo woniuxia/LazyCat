@@ -45,6 +45,76 @@ export struct Base64Result {
     resolved-kind: Base64Variant,
 }
 
+// C 试点：真实 Todo 页面的 Rust↔Slint 协议。枚举承载跨边界语义（e6 评审
+// 结论：避免字符串协议）；提醒预设由 7 个固定复选框承载，Rust 侧映射为
+// 提前量升序的枚举集。
+export enum TodoStatus {
+    pending,
+    in-progress,
+    completed
+}
+
+export enum TodoPriority {
+    p0,
+    p1,
+    p2,
+    p3
+}
+
+export struct TodoItemData {
+    id: int,
+    title: string,
+    status: TodoStatus,
+    priority: TodoPriority,
+    // 本地分钟精度文本 "YYYY-MM-DD HH:mm"；空串 = 无日程。
+    event-at: string,
+    // 仅 pending/in_progress 且 event-at 已过期时为 true（Rust 侧按刷新时刻计算）。
+    is-overdue: bool,
+    completed-at: string,
+    // 提醒预设的展示摘要（如 "准点、5m"），Rust 侧生成。
+    reminders: string,
+    // 7 个提醒预设的机器可读形态：编辑表单回显必须逐位还原，
+    // 否则保存会把未展示的预设静默清空。
+    rem-on-time: bool,
+    rem-five: bool,
+    rem-ten: bool,
+    rem-thirty: bool,
+    rem-one-h: bool,
+    rem-one-d: bool,
+    rem-two-d: bool,
+}
+
+global TodoFormat {
+    public pure function priority-label(p: TodoPriority) -> string {
+        if (p == TodoPriority.p0) { return "P0"; }
+        if (p == TodoPriority.p1) { return "P1"; }
+        if (p == TodoPriority.p2) { return "P2"; }
+        return "P3";
+    }
+    public pure function priority-index(p: TodoPriority) -> int {
+        if (p == TodoPriority.p0) { return 0; }
+        if (p == TodoPriority.p1) { return 1; }
+        if (p == TodoPriority.p2) { return 2; }
+        return 3;
+    }
+    public pure function priority-color(p: TodoPriority) -> color {
+        if (p == TodoPriority.p0) { return #b3261e; }
+        if (p == TodoPriority.p1) { return #e8710a; }
+        if (p == TodoPriority.p2) { return #5f6368; }
+        return #9aa0a6;
+    }
+    public pure function status-index(s: TodoStatus) -> int {
+        if (s == TodoStatus.pending) { return 0; }
+        if (s == TodoStatus.in-progress) { return 1; }
+        return 2;
+    }
+    public pure function status-label(s: TodoStatus) -> string {
+        if (s == TodoStatus.completed) { return "已完成"; }
+        if (s == TodoStatus.in-progress) { return "进行中"; }
+        return "待办";
+    }
+}
+
 export global PageState {
     in-out property <string> draft;
     in-out property <int> selection-index;
@@ -194,8 +264,429 @@ export component CronTool inherits FormTool {
     tool-title: "Cron builder";
 }
 
-export component TaskListTool inherits ListTool {
-    tool-title: "Task list";
+// 提醒预设复选框组（固定 7 项，对齐主仓 REMINDER_PRESET_OFFSETS）。
+// 每个实例自持 7 个布尔状态，页面通过实例属性读取。
+component ReminderChecks inherits HorizontalLayout {
+    in-out property <bool> on-time;
+    in-out property <bool> five-m;
+    in-out property <bool> ten-m;
+    in-out property <bool> thirty-m;
+    in-out property <bool> one-h;
+    in-out property <bool> one-d;
+    in-out property <bool> two-d;
+    spacing: 6px;
+    CheckBox { text: "准点"; checked <=> root.on-time; }
+    CheckBox { text: "5m"; checked <=> root.five-m; }
+    CheckBox { text: "10m"; checked <=> root.ten-m; }
+    CheckBox { text: "30m"; checked <=> root.thirty-m; }
+    CheckBox { text: "1h"; checked <=> root.one-h; }
+    CheckBox { text: "1d"; checked <=> root.one-d; }
+    CheckBox { text: "2d"; checked <=> root.two-d; }
+}
+
+// 分段列表：进行中 / 最近一周已办 / 更早已办。折叠是纯 UI 状态，
+// 不进入 Rust 侧分桶纯函数（对齐主仓"UI 折叠状态不进入纯函数"）。
+component TodoSection inherits VerticalLayout {
+    in property <string> label;
+    in property <[TodoItemData]> items;
+    in property <bool> collapsed: false;
+    in property <bool> show-complete: false;
+    in property <int> editing-id: -1;
+    in property <string> empty-hint: "暂无事项";
+    callback toggle-collapse();
+    callback row-click(TodoItemData);
+    callback complete-item(int);
+
+    spacing: 2px;
+    Rectangle {
+        height: 28px;
+        TouchArea { clicked => { root.toggle-collapse(); } }
+        HorizontalLayout {
+            padding-left: 2px;
+            spacing: 6px;
+            Text {
+                text: root.collapsed ? "▸" : "▾";
+                color: #5f6368;
+                width: 14px;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.label + " (" + root.items.length + ")";
+                font-weight: 600;
+                color: #3c4043;
+                vertical-alignment: center;
+            }
+        }
+    }
+    if !root.collapsed && root.items.length == 0: Text {
+        text: root.empty-hint;
+        color: #9aa0a6;
+        height: 26px;
+    }
+    if !root.collapsed: VerticalLayout {
+        spacing: 2px;
+        for item in root.items: Rectangle {
+            height: 34px;
+            background: root.editing-id == item.id ? #dce8ff : Math.mod(item.id, 2) == 0 ? #ffffff : #f7f8fa;
+            TouchArea { clicked => { root.row-click(item); } }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 8px;
+                Text {
+                    text: TodoFormat.priority-label(item.priority);
+                    color: TodoFormat.priority-color(item.priority);
+                    width: 28px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: item.title;
+                    color: #202124;
+                    overflow: elide;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                if item.reminders != "": Text {
+                    text: "提醒 " + item.reminders;
+                    color: #5f6368;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                }
+                if item.event-at != "": Text {
+                    text: item.event-at;
+                    color: item.is-overdue ? #b3261e : #5f6368;
+                    vertical-alignment: center;
+                }
+                if item.is-overdue: Text {
+                    text: "逾期";
+                    color: #b3261e;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                if root.show-complete: Button {
+                    text: "完成";
+                    width: 64px;
+                    clicked => { root.complete-item(item.id); }
+                }
+            }
+        }
+    }
+}
+
+// C 阶段试点：真实 Todo 页面（替代原合成 TaskListTool inherits ListTool）。
+// 行为基准 = 主仓 Todo 面板 MVP 子集：三段列表、新建/编辑/完成/删除、
+// 事件时间文本校验、多选提醒预设 + 应用内横幅。状态（表单草稿、编辑目标、
+// 折叠、横幅）由页面自持；数据事实源在 Rust 侧 SQLite，列表模型由 Rust
+// 在每次变更后整体重建。仅 focus-request 仍两线绑定 PageState 以保持
+// 聚焦探针语义与 global 实例化。
+export component TodoTool inherits Window {
+    in property <string> tool-title: "Todo 清单";
+    in-out property <int> focus-request <=> PageState.focus-request;
+    changed focus-request => {
+        if (root.editing-id >= 0) {
+            edit-title-input.focus();
+        } else {
+            title-input.focus();
+        }
+    }
+
+    in property <[TodoItemData]> active-items;
+    in property <[TodoItemData]> recent-done-items;
+    in property <[TodoItemData]> older-done-items;
+
+    in-out property <string> load-error;
+    in-out property <string> reminder-banner;
+
+    in-out property <bool> active-collapsed: false;
+    in-out property <bool> recent-done-collapsed: false;
+    in-out property <bool> older-done-collapsed: true;
+
+    // 新建表单状态。
+    in-out property <string> create-title;
+    in-out property <int> create-priority-index: 2;
+    in-out property <string> create-event;
+    in-out property <string> create-error;
+
+    // 编辑状态（editing-id < 0 表示不在编辑）。
+    in-out property <int> editing-id: -1;
+    in-out property <string> edit-title;
+    in-out property <int> edit-status-index: 0;
+    in-out property <int> edit-priority-index: 2;
+    in-out property <string> edit-event;
+    in-out property <string> edit-error;
+    in-out property <bool> confirm-delete: false;
+
+    callback create-item(string, int, string, bool, bool, bool, bool, bool, bool, bool) -> string;
+    callback save-item(int, int, int, string, string, bool, bool, bool, bool, bool, bool, bool) -> string;
+    callback delete-item(int) -> string;
+    callback complete-item(int) -> string;
+
+    function open-editor(data: TodoItemData) {
+        root.editing-id = data.id;
+        root.edit-title = data.title;
+        root.edit-status-index = TodoFormat.status-index(data.status);
+        root.edit-priority-index = TodoFormat.priority-index(data.priority);
+        root.edit-event = data.event-at;
+        // 提醒预设逐位回显：保存走同一组复选框，漏回显 = 静默清空预设。
+        edit-reminders.on-time = data.rem-on-time;
+        edit-reminders.five-m = data.rem-five;
+        edit-reminders.ten-m = data.rem-ten;
+        edit-reminders.thirty-m = data.rem-thirty;
+        edit-reminders.one-h = data.rem-one-h;
+        edit-reminders.one-d = data.rem-one-d;
+        edit-reminders.two-d = data.rem-two-d;
+        root.edit-error = "";
+        root.confirm-delete = false;
+    }
+
+    PageFrame {
+        title: root.tool-title;
+        VerticalLayout {
+            spacing: 8px;
+            if root.load-error != "": Text {
+                text: root.load-error;
+                color: #b3261e;
+            }
+            if root.reminder-banner != "": Rectangle {
+                height: 44px;
+                background: #fff8e1;
+                border-radius: 4px;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    Text {
+                        text: "提醒：" + root.reminder-banner;
+                        color: #7a5d00;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "知道了";
+                        clicked => { root.reminder-banner = ""; }
+                    }
+                }
+            }
+                // 表单区：新建与编辑互斥替换（visible 切换 + 定高容器，
+                // 布局忽略隐藏分支，列表不跳动）。
+                Rectangle {
+                    height: 186px;
+                    VerticalLayout {
+                        visible: root.editing-id < 0;
+                        spacing: 6px;
+                        HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "标题"; width: 44px; vertical-alignment: center; }
+                        title-input := LineEdit {
+                            text <=> root.create-title;
+                            placeholder-text: "要做什么？";
+                            horizontal-stretch: 1;
+                        }
+                        Text { text: "优先级"; width: 48px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["P0", "P1", "P2", "P3"];
+                            current-index <=> root.create-priority-index;
+                            width: 90px;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "事件时间"; width: 58px; vertical-alignment: center; }
+                        LineEdit {
+                            text <=> root.create-event;
+                            placeholder-text: "YYYY-MM-DD HH:mm，可留空";
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Text { text: "提醒"; width: 34px; vertical-alignment: center; }
+                        create-reminders := ReminderChecks { }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button {
+                            text: "添加";
+                            primary: true;
+                            clicked => {
+                                let error = root.create-item(
+                                    root.create-title,
+                                    root.create-priority-index,
+                                    root.create-event,
+                                    create-reminders.on-time,
+                                    create-reminders.five-m,
+                                    create-reminders.ten-m,
+                                    create-reminders.thirty-m,
+                                    create-reminders.one-h,
+                                    create-reminders.one-d,
+                                    create-reminders.two-d,
+                                );
+                                // 先取比较结果再赋值属性：Slint 生成代码中
+                                // let 局部变量被属性 setter 移动后不可再用。
+                                let created = error == "";
+                                root.create-error = error;
+                                if (created) {
+                                    root.create-title = "";
+                                    root.create-event = "";
+                                    create-reminders.on-time = false;
+                                    create-reminders.five-m = false;
+                                    create-reminders.ten-m = false;
+                                    create-reminders.thirty-m = false;
+                                    create-reminders.one-h = false;
+                                    create-reminders.one-d = false;
+                                    create-reminders.two-d = false;
+                                }
+                            }
+                        }
+                        Text {
+                            text: root.create-error;
+                            color: #b3261e;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+                    VerticalLayout {
+                        visible: root.editing-id >= 0;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "编辑事项 #" + root.editing-id;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text { text: "状态"; width: 40px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["待办", "进行中", "已完成"];
+                            current-index <=> root.edit-status-index;
+                            width: 96px;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "标题"; width: 44px; vertical-alignment: center; }
+                        edit-title-input := LineEdit { text <=> root.edit-title; horizontal-stretch: 1; }
+                        Text { text: "优先级"; width: 48px; vertical-alignment: center; }
+                        ComboBox {
+                            model: ["P0", "P1", "P2", "P3"];
+                            current-index <=> root.edit-priority-index;
+                            width: 90px;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "事件时间"; width: 58px; vertical-alignment: center; }
+                        LineEdit {
+                            text <=> root.edit-event;
+                            placeholder-text: "YYYY-MM-DD HH:mm，可留空";
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Text { text: "提醒"; width: 34px; vertical-alignment: center; }
+                        edit-reminders := ReminderChecks { }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button {
+                            text: "保存";
+                            primary: true;
+                            clicked => {
+                                let error = root.save-item(
+                                    root.editing-id,
+                                    root.edit-status-index,
+                                    root.edit-priority-index,
+                                    root.edit-title,
+                                    root.edit-event,
+                                    edit-reminders.on-time,
+                                    edit-reminders.five-m,
+                                    edit-reminders.ten-m,
+                                    edit-reminders.thirty-m,
+                                    edit-reminders.one-h,
+                                    edit-reminders.one-d,
+                                    edit-reminders.two-d,
+                                );
+                                let saved = error == "";
+                                root.edit-error = error;
+                                if (saved) {
+                                    root.editing-id = -1;
+                                }
+                            }
+                        }
+                        if !root.confirm-delete: Button {
+                            text: "删除";
+                            clicked => { root.confirm-delete = true; }
+                        }
+                        if root.confirm-delete: Button {
+                            text: "确认删除";
+                            clicked => {
+                                let error = root.delete-item(root.editing-id);
+                                let removed = error == "";
+                                root.confirm-delete = false;
+                                if (removed) {
+                                    root.editing-id = -1;
+                                    root.edit-error = "";
+                                } else {
+                                    root.edit-error = error;
+                                }
+                            }
+                        }
+                        Button {
+                            text: "取消";
+                            clicked => { root.editing-id = -1; }
+                        }
+                        Text {
+                            text: root.edit-error;
+                            color: #b3261e;
+                            overflow: elide;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 8px;
+                    TodoSection {
+                        label: "进行中";
+                        items: root.active-items;
+                        editing-id: root.editing-id;
+                        show-complete: true;
+                        empty-hint: "暂无进行中的事项";
+                        toggle-collapse() => { root.active-collapsed = !root.active-collapsed; }
+                        row-click(data) => { root.open-editor(data); }
+                        complete-item(id) => { root.complete-item(id); }
+                    }
+                    TodoSection {
+                        label: "最近一周已办";
+                        items: root.recent-done-items;
+                        editing-id: root.editing-id;
+                        collapsed <=> root.recent-done-collapsed;
+                        empty-hint: "最近一周没有已完成的事项";
+                        toggle-collapse() => { root.recent-done-collapsed = !root.recent-done-collapsed; }
+                        row-click(data) => { root.open-editor(data); }
+                    }
+                    TodoSection {
+                        label: "更早已办";
+                        items: root.older-done-items;
+                        editing-id: root.editing-id;
+                        collapsed <=> root.older-done-collapsed;
+                        empty-hint: "没有更早的已完成事项";
+                        toggle-collapse() => { root.older-done-collapsed = !root.older-done-collapsed; }
+                        row-click(data) => { root.open-editor(data); }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // B 阶段试点：第一个真实工具页（替代原合成 Base64Tool inherits TextTool）。
@@ -358,6 +849,10 @@ export component MainWindow inherits Window {
     callback focus-active-probe();
     callback set-active-probe();
     callback active-probe-matches() -> bool;
+    // 冒烟专用桥（C 试点新增）：驱动活动页面的真实创建回调并探测页面模型，
+    // 供 --todo-persistence-smoke 验证持久化与关标签重开；合成页为 no-op。
+    callback active-page-smoke-create(string) -> string;
+    callback active-page-smoke-matches(string) -> bool;
 
     VerticalLayout {
         spacing: 0px;
