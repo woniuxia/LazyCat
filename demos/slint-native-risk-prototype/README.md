@@ -77,5 +77,5 @@ cargo run -- --focus-smoke              # 开页/聚焦探针交替序列
 cargo run -- --state-smoke              # 打开->设探针->切走->切回，验证状态保留
 cargo run -- --cycle-smoke              # 设探针->关闭->重开，验证关闭即销毁状态
 cargo run -- --todo-persistence-smoke   # 两阶段自spawn：GUI写入->进程重启->关标签重开，验证数据无损恢复
-cargo run -- --loop-smoke               # 100 次最重页面关闭/重开循环压测（debug 构建约 4-5 分钟，须独占运行）
+cargo run -- --loop-smoke               # 100 次最重页面关闭/重开循环压测（debug 构建约 4-5 分钟，须独占运行；偶发 FemtoVG 纹理 panic 或存活探针失败时原样重跑再判，见 e8）
 ```

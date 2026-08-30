@@ -1013,20 +1013,21 @@ export component TodoTool inherits Window {
 
     // 打开选择面板：锚点是触发按钮的窗口绝对坐标，先换算成页面局部坐标
     // （减去页面自身原点），再右对齐按钮、向下展开，越界收敛到页内边距。
-    // page-scope.focus()：Slint 鼠标点击不转移键盘焦点，纯鼠标开面板后
-    // 无焦点时 Escape 没有接收者；把焦点交给恒可见的 page-scope，Escape
-    // 以它为目标时其 capture 处理器命中。page-scope 恒可见，focus() 无
-    // "先改 visible 再 focus"的时机风险。（注：该路径未能交互验证，见 e8。）
+    // Escape 关闭的焦点边界见 page-scope 注释，此处不做焦点操作。
     function open-picker(target: int, ax: length, ay: length, aw: length) {
         root.picker-target = target;
         root.picker-x = (ax + aw - 280px - root.absolute-position.x).clamp(8px, Math.max(8px, root.width - 288px));
         root.picker-y = Math.max(8px, Math.min(ay + 34px - root.absolute-position.y, root.height - 392px));
         root.picker-open = true;
-        page-scope.focus();
         // 面板常驻实例：每次打开重同步视图/选中/今天，与来源字段当前值对齐。
         picker-panel.opened(target == 0 ? root.create-event : root.edit-event);
     }
 
+    // 键盘焦点边界（e8 发现 4，实测）：Escape 关闭依赖焦点在页面子树内
+    // （用户点过任意输入框/SpinBox 后即满足，capture 处理器命中）；页面
+    // 从未获得键盘焦点时（全新页面纯鼠标直达"选择时间"）Escape 无接收者，
+    // 关闭走 遮罩/确定/清空。程序化 focus() 两种时机（open-picker 内、
+    // init 内）实测均不落地，疑为 ComponentContainer 页面限制，未采用。
     page-scope := FocusScope {
         // Escape 语义：先关选择面板，再取消编辑；其余按键全部放行给焦点项。
         capture-key-pressed(e) => {
