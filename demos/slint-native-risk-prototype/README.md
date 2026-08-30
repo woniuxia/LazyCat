@@ -50,6 +50,16 @@ MainWindow 级别实现不了容器内页面的回调。
 已知平台约束：Slint 1.17.1 的动态树物化由输入事件/渲染帧驱动——交互使用
 无感，但自动化/冒烟需要显式派发输入事件（详见 e7）。
 
+## D 阶段：Todo UI 优化与月历时间选择器（2026-08-30）
+
+TodoTool 整页 UI 重设计（TodoTheme 设计令牌、卡片式表单、胶囊徽标、悬停
+过渡的三段列表），并新增自绘月历时间选择面板（月导航/日格/时分 SpinBox/
+快捷预设/实时预览，日历数学为纯 Slint 的 Hinnant 算法），事件时间不再
+只能手敲文本。关键平台发现：**`if` 条件子树销毁-重建后二次物化会打乱
+`for` 循环索引绑定**（月历第二次打开即错乱），含 `for` 的动态子树必须
+常驻实例 + `visible` 切换复用，打开时经 `opened()` 回调重同步状态。
+详见 [`evidence/e8-todo-ui-optimization.md`](evidence/e8-todo-ui-optimization.md)。
+
 ## Run
 
 ```powershell

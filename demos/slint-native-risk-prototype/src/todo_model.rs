@@ -11,7 +11,7 @@
 
 use std::collections::HashSet;
 
-use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Timelike};
 
 pub const EVENT_TIME_FORMAT: &str = "%Y-%m-%d %H:%M";
 pub const EVENT_TIME_ERROR: &str = "时间格式不正确，应为 YYYY-MM-DD HH:mm";
@@ -265,6 +265,20 @@ pub fn parse_event_text(text: &str) -> Result<Option<String>, String> {
 
 pub fn now_local_text() -> String {
     Local::now().format(EVENT_TIME_FORMAT).to_string()
+}
+
+/// 表单文本 → 日期时间部分 (年, 月, 日, 时, 分)，供时间选择面板回显初始
+/// 选择；空白或非法输入返回 None（面板自行回退当前时间）。
+pub fn event_parts(text: &str) -> Option<(i32, u32, u32, u32, u32)> {
+    let normalized = parse_event_text(text).ok()??;
+    let parsed = NaiveDateTime::parse_from_str(&normalized, EVENT_TIME_FORMAT).ok()?;
+    Some((
+        parsed.year(),
+        parsed.month(),
+        parsed.day(),
+        parsed.hour(),
+        parsed.minute(),
+    ))
 }
 
 pub fn now_local() -> NaiveDateTime {
@@ -600,6 +614,17 @@ mod tests {
             parse_event_text("  2026-03-08 09:05  ").unwrap(),
             Some("2026-03-08 09:05".to_string())
         );
+    }
+
+    #[test]
+    fn event_parts_extracts_calendar_fields_for_picker() {
+        assert_eq!(event_parts("2026-08-31 09:05"), Some((2026, 8, 31, 9, 5)));
+        assert_eq!(event_parts(" 2026-03-08 9:05 "), Some((2026, 3, 8, 9, 5)));
+        assert_eq!(event_parts(""), None);
+        assert_eq!(event_parts("   "), None);
+        assert_eq!(event_parts("2026-02-30 10:00"), None);
+        assert_eq!(event_parts("abc"), None);
+        assert_eq!(event_parts("2026-03-08"), None);
     }
 
     #[test]

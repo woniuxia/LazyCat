@@ -9,8 +9,8 @@ use anyhow::{Context, Result};
 use slint::{ComponentFactory, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{
-    Base64Direction, Base64Result, Base64Tool, Base64Variant, CronTool, EnvironmentTool, FormTool,
-    HeaderFormTool, HistoryTool, ListTool, MainWindow, MarkdownTool, PageSlot, PageState,
+    Base64Direction, Base64Result, Base64Tool, Base64Variant, CronTool, EnvironmentTool, EventParts,
+    FormTool, HeaderFormTool, HistoryTool, ListTool, MainWindow, MarkdownTool, PageSlot, PageState,
     SnippetListTool, TabInfo, TextDiffTool, TextTool, TodoItemData, TodoPriority as UiPriority,
     TodoStatus as UiStatus, TodoTool, ToolInfo,
 };
@@ -315,6 +315,35 @@ fn todo_setup(view: &TodoTool) {
             }
         });
     }
+
+    // D 阶段（UI 优化）：时间选择面板支撑回调。now-text 供面板回退初始值与
+    // “今天/明天/+1h”快捷预设；event-parts 把表单现有文本解析为面板初始选择；
+    // validate-event 复用同一解析纯函数做输入即校验（错误文案为空 = 合法）。
+    view.on_now_text(|| now_local_text().into());
+    view.on_validate_event(|text| {
+        crate::todo_model::parse_event_text(&text)
+            .err()
+            .unwrap_or_default()
+            .into()
+    });
+    view.on_event_parts(|text| match crate::todo_model::event_parts(&text) {
+        Some((year, month, day, hour, minute)) => EventParts {
+            ok: true,
+            year,
+            month: month as i32,
+            day: day as i32,
+            hour: hour as i32,
+            minute: minute as i32,
+        },
+        None => EventParts {
+            ok: false,
+            year: 0,
+            month: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+        },
+    });
 
     {
         let store_guard = store.borrow();

@@ -115,6 +115,110 @@ global TodoFormat {
     }
 }
 
+// D 阶段（UI 优化）：Todo 页面专用浅色色板。只收敛 TodoTool 自绘部件的
+// 颜色，不动 PageFrame（合成冒烟页共用同一背景基调）。
+export global TodoTheme {
+    in-out property <color> bg: #ffffff;
+    in-out property <color> bg-subtle: #f7f8fa;
+    in-out property <color> hover: #f1f3f4;
+    in-out property <color> border: #e1e4e8;
+    in-out property <color> text: #202124;
+    in-out property <color> text-secondary: #5f6368;
+    in-out property <color> text-faint: #9aa0a6;
+    in-out property <color> accent: #1a73e8;
+    in-out property <color> accent-soft: #e8f0fe;
+    in-out property <color> danger: #b3261e;
+    in-out property <color> danger-soft: #fdeceb;
+    in-out property <color> warning-bg: #fff8e1;
+    in-out property <color> warning-bar: #f9ab00;
+    in-out property <color> warning-text: #7a5d00;
+    in-out property <color> success: #188038;
+}
+
+// 时间选择面板与页面间传递的解析结果（Rust 侧 todo_model::event_parts）。
+export struct EventParts {
+    ok: bool,
+    year: int,
+    month: int,
+    day: int,
+    hour: int,
+    minute: int,
+}
+
+struct CivilDate {
+    y: int,
+    m: int,
+    d: int,
+}
+
+// 公历日期纯函数（Hinnant civil-date 算法的 Slint 版，正年份区间）：月历
+// 网格、星期、快捷预设的全部日期算术都在 UI 侧完成，Rust 协议只暴露
+// now-text / event-parts / validate-event 三个回调。
+export global TodoDateMath {
+    // days since 1970-01-01。Slint 的 `/` 是浮点除，整除处显式 floor；
+    // 中间量均为精确整数浮点，返回 int 的截断无损。
+    public pure function days-from-civil(y: int, m: int, d: int) -> int {
+        let yy = y - (m <= 2 ? 1 : 0);
+        let era = Math.floor(yy / 100);
+        let yoe = yy - era * 100;
+        let mp = m + (m > 2 ? -3 : 9);
+        let doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+        let doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+        return era * 146097 + doe - 719468;
+    }
+
+    public pure function civil-from-days(z: int) -> CivilDate {
+        let z-shifted = z + 719468;
+        let era = Math.floor(z-shifted / 146097);
+        let doe = z-shifted - era * 146097;
+        let yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+        let y0 = yoe + era * 100;
+        let doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+        let mp = Math.floor((5 * doy + 2) / 153);
+        let day = doy - Math.floor((153 * mp + 2) / 5) + 1;
+        let month = mp + (mp < 10 ? 3 : -9);
+        return { y: y0 + (month <= 2 ? 1 : 0), m: month, d: day };
+    }
+
+    public pure function add-days(y: int, m: int, d: int, delta: int) -> CivilDate {
+        return TodoDateMath.civil-from-days(TodoDateMath.days-from-civil(y, m, d) + delta);
+    }
+
+    // 星期一=0 … 星期日=6（1970-01-01 是周四 → 天数偏移 +3）。
+    public pure function weekday(y: int, m: int, d: int) -> int {
+        return Math.mod(TodoDateMath.days-from-civil(y, m, d) + 3, 7);
+    }
+
+    public pure function is-leap-year(y: int) -> bool {
+        return (Math.mod(y, 4) == 0 && Math.mod(y, 100) != 0) || Math.mod(y, 400) == 0;
+    }
+
+    public pure function days-in-month(y: int, m: int) -> int {
+        if (m == 2) { return TodoDateMath.is-leap-year(y) ? 29 : 28; }
+        if (m == 4 || m == 6 || m == 9 || m == 11) { return 30; }
+        return 31;
+    }
+
+    public pure function pad2(n: int) -> string {
+        return n < 10 ? "0\{n}" : "\{n}";
+    }
+
+    // 存储与展示统一口径："YYYY-MM-DD HH:mm" 本地分钟精度文本。
+    public pure function compose-date(y: int, m: int, d: int, hh: int, mm: int) -> string {
+        return "\{y}-\{TodoDateMath.pad2(m)}-\{TodoDateMath.pad2(d)} \{TodoDateMath.pad2(hh)}:\{TodoDateMath.pad2(mm)}";
+    }
+
+    public pure function weekday-label(index: int) -> string {
+        if (index == 0) { return "周一"; }
+        if (index == 1) { return "周二"; }
+        if (index == 2) { return "周三"; }
+        if (index == 3) { return "周四"; }
+        if (index == 4) { return "周五"; }
+        if (index == 5) { return "周六"; }
+        return "周日";
+    }
+}
+
 export global PageState {
     in-out property <string> draft;
     in-out property <int> selection-index;
@@ -284,8 +388,92 @@ component ReminderChecks inherits HorizontalLayout {
     CheckBox { text: "2d"; checked <=> root.two-d; }
 }
 
+// 优先级胶囊。行内用 PriorityCell 定高承载（见下），自身填充单元。
+component PriorityChip inherits Rectangle {
+    in property <TodoPriority> value;
+    border-radius: 10px;
+    background: TodoFormat.priority-color(value).with-alpha(0.14);
+    Text {
+        text: TodoFormat.priority-label(value);
+        color: TodoFormat.priority-color(value);
+        font-size: 11px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component OverduePill inherits Rectangle {
+    border-radius: 10px;
+    background: TodoTheme.danger-soft;
+    Text {
+        text: "逾期";
+        color: TodoTheme.danger;
+        font-size: 11px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// 行内胶囊的定高载体：Slint 布局交叉轴不居中固定高子元素（源码
+// lower_box_layout：固定高子元素钉在 padding 上沿），因此用外层单元撑满
+// 行内内容带、内层布局上下 padding 收出 20px 胶囊带，保证垂直居中。
+component PriorityCell inherits Rectangle {
+    in property <TodoPriority> value;
+    width: 34px;
+    HorizontalLayout {
+        padding-top: 4px;
+        padding-bottom: 4px;
+        PriorityChip { value: root.value; }
+    }
+}
+
+component OverdueCell inherits Rectangle {
+    width: 46px;
+    HorizontalLayout {
+        padding-top: 4px;
+        padding-bottom: 4px;
+        OverduePill { }
+    }
+}
+
+// 表单卡片容器。
+component FormCard inherits Rectangle {
+    background: TodoTheme.bg;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: TodoTheme.border;
+    @children
+}
+
+// 选择面板快捷预设的小按钮（std Button 在 24px 高度带内偏大）。
+component MiniButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+    min-height: 26px;
+    border-radius: 6px;
+    background: mini-touch.has-hover ? TodoTheme.hover : TodoTheme.bg-subtle;
+    border-width: 1px;
+    border-color: TodoTheme.border;
+    animate background { duration: 120ms; }
+    mini-touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    Text {
+        text: root.label;
+        color: TodoTheme.text;
+        font-size: 12px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
 // 分段列表：进行中 / 最近一周已办 / 更早已办。折叠是纯 UI 状态，
 // 不进入 Rust 侧分桶纯函数（对齐主仓"UI 折叠状态不进入纯函数"）。
+// 行视觉：44px 行高 + 8px 上下 padding 收出 28px 内容带，悬停高亮、
+// 优先级胶囊、进行中圆点、已完成对勾淡化、逾期胶囊。
 component TodoSection inherits VerticalLayout {
     in property <string> label;
     in property <[TodoItemData]> items;
@@ -299,75 +487,390 @@ component TodoSection inherits VerticalLayout {
 
     spacing: 2px;
     Rectangle {
-        height: 28px;
-        TouchArea { clicked => { root.toggle-collapse(); } }
+        height: 30px;
+        border-radius: 6px;
+        background: header-touch.has-hover ? TodoTheme.hover : transparent;
+        animate background { duration: 120ms; }
+        header-touch := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.toggle-collapse(); }
+        }
         HorizontalLayout {
-            padding-left: 2px;
+            padding-left: 6px;
+            padding-right: 6px;
+            padding-top: 5px;
+            padding-bottom: 5px;
             spacing: 6px;
             Text {
                 text: root.collapsed ? "▸" : "▾";
-                color: #5f6368;
+                color: TodoTheme.text-faint;
                 width: 14px;
                 vertical-alignment: center;
             }
             Text {
-                text: root.label + " (" + root.items.length + ")";
+                text: root.label;
                 font-weight: 600;
-                color: #3c4043;
+                font-size: 13px;
+                color: TodoTheme.text;
                 vertical-alignment: center;
             }
+            Text {
+                text: "\{root.items.length}";
+                color: root.items.length == 0 ? TodoTheme.text-faint : TodoTheme.accent;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            // 占位撑满剩余宽度：否则布局把余量分给各 Text，计数会漂到行中。
+            Rectangle { horizontal-stretch: 1; }
         }
     }
-    if !root.collapsed && root.items.length == 0: Text {
-        text: root.empty-hint;
-        color: #9aa0a6;
-        height: 26px;
+    if !root.collapsed && root.items.length == 0: Rectangle {
+        height: 52px;
+        border-radius: 8px;
+        background: TodoTheme.bg-subtle;
+        Text {
+            text: root.empty-hint;
+            color: TodoTheme.text-faint;
+            font-size: 12px;
+        }
     }
     if !root.collapsed: VerticalLayout {
         spacing: 2px;
         for item in root.items: Rectangle {
-            height: 34px;
-            background: root.editing-id == item.id ? #dce8ff : Math.mod(item.id, 2) == 0 ? #ffffff : #f7f8fa;
-            TouchArea { clicked => { root.row-click(item); } }
+            height: 44px;
+            border-radius: 6px;
+            background: root.editing-id == item.id ? TodoTheme.accent-soft
+                : (row-touch.has-hover ? TodoTheme.hover : TodoTheme.bg);
+            animate background { duration: 120ms; }
+            row-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.row-click(item); }
+            }
             HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                spacing: 8px;
-                Text {
-                    text: TodoFormat.priority-label(item.priority);
-                    color: TodoFormat.priority-color(item.priority);
-                    width: 28px;
-                    font-weight: 600;
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 10px;
+                PriorityCell { value: item.priority; }
+                if item.status == TodoStatus.in-progress: Text {
+                    text: "●";
+                    color: TodoTheme.accent;
+                    font-size: 9px;
+                    width: 10px;
+                    vertical-alignment: center;
+                }
+                if item.status == TodoStatus.completed: Text {
+                    text: "✓";
+                    color: TodoTheme.success;
+                    font-size: 12px;
+                    font-weight: 700;
+                    width: 14px;
                     vertical-alignment: center;
                 }
                 Text {
                     text: item.title;
-                    color: #202124;
+                    color: item.status == TodoStatus.completed ? TodoTheme.text-faint : TodoTheme.text;
+                    font-weight: item.priority == TodoPriority.p0 && item.status != TodoStatus.completed ? 700 : 500;
                     overflow: elide;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
                 }
                 if item.reminders != "": Text {
                     text: "提醒 " + item.reminders;
-                    color: #5f6368;
+                    color: TodoTheme.text-faint;
                     font-size: 11px;
                     vertical-alignment: center;
                 }
                 if item.event-at != "": Text {
                     text: item.event-at;
-                    color: item.is-overdue ? #b3261e : #5f6368;
+                    color: item.is-overdue ? TodoTheme.danger : TodoTheme.text-secondary;
+                    font-size: 12px;
                     vertical-alignment: center;
                 }
-                if item.is-overdue: Text {
-                    text: "逾期";
-                    color: #b3261e;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
+                if item.is-overdue: OverdueCell { }
                 if root.show-complete: Button {
                     text: "完成";
                     width: 64px;
                     clicked => { root.complete-item(item.id); }
+                }
+            }
+        }
+    }
+}
+
+// 自绘事件时间选择面板（std-widgets 1.17 无日期选择器）：月历（周一开头）
+// + 时/分 SpinBox + 快捷预设。打开时把表单现有文本解析为初始选择（空白或
+// 非法回退当前时间）；面板内改动只更新选择与预览，"确定"/预设/清空才写回
+// 表单字段并关闭。作为页面根部覆盖层实例化，x/y 由页面按锚点换算。
+component DateTimePanel inherits Rectangle {
+    in property <string> initial-text;
+    callback apply(string);
+    callback request-close();
+    // 每次打开时由页面调用（面板常驻实例，init 只在页面创建时跑一次，
+    // 而彼时宿主回调尚未接线）。参数 = 打开来源字段的当前文本。
+    callback opened(string);
+    callback parse-parts(string) -> EventParts;
+    callback provide-now() -> string;
+
+    width: 280px;
+    height: 384px;
+    background: TodoTheme.bg;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: TodoTheme.border;
+    drop-shadow-blur: 20px;
+    drop-shadow-color: rgba(0, 0, 0, 0.16);
+    drop-shadow-offset-y: 6px;
+
+    in-out property <int> view-year: 2026;
+    in-out property <int> view-month: 1;
+    in-out property <int> sel-year: 2026;
+    in-out property <int> sel-month: 1;
+    in-out property <int> sel-day: 1;
+    in-out property <int> sel-hour: 9;
+    in-out property <int> sel-minute: 0;
+    in-out property <int> today-y: 2026;
+    in-out property <int> today-m: 1;
+    in-out property <int> today-d: 1;
+    in-out property <int> today-hh: 9;
+    in-out property <int> today-mm: 0;
+
+    // 当前视图首格的星期偏移（周一=0），决定月历前导空位。
+    private property <int> first-weekday: TodoDateMath.weekday(root.view-year, root.view-month, 1);
+    private property <string> preview-text:
+        TodoDateMath.compose-date(root.sel-year, root.sel-month, root.sel-day, root.sel-hour, root.sel-minute)
+        + " " + TodoDateMath.weekday-label(TodoDateMath.weekday(root.sel-year, root.sel-month, root.sel-day));
+
+    // idx（0..42）→ 日号；0 = 前导/尾随空位。
+    public pure function cell-day(idx: int) -> int {
+        let day = idx - root.first-weekday + 1;
+        if (day < 1 || day > TodoDateMath.days-in-month(root.view-year, root.view-month)) {
+            return 0;
+        }
+        return day;
+    }
+
+    // 从打开来源文本重同步全部状态。真实宿主下每次打开都会经 opened() 调用；
+    // init 只兜底无宿主渲染器（设计预览）场景，彼时回调未接线，走常量回退。
+    function sync-from(text: string) {
+        let now = root.parse-parts(root.provide-now());
+        let parts = root.parse-parts(text);
+        let now-ok = now.ok;
+        root.today-y = now-ok ? now.year : 2026;
+        root.today-m = now-ok ? now.month : 1;
+        root.today-d = now-ok ? now.day : 1;
+        root.today-hh = now-ok ? now.hour : 9;
+        root.today-mm = now-ok ? now.minute : 0;
+        if (parts.ok) {
+            root.sel-year = parts.year;
+            root.sel-month = parts.month;
+            root.sel-day = parts.day;
+            root.sel-hour = parts.hour;
+            root.sel-minute = parts.minute;
+            root.view-year = parts.year;
+            root.view-month = parts.month;
+        } else {
+            root.goto-today();
+        }
+    }
+
+    init => {
+        root.sync-from(root.initial-text);
+    }
+
+    opened(text) => {
+        root.sync-from(text);
+    }
+
+    function apply-selection() {
+        root.apply(TodoDateMath.compose-date(root.sel-year, root.sel-month, root.sel-day, root.sel-hour, root.sel-minute));
+    }
+
+    function nav-month(delta: int) {
+        let next = view-month + delta;
+        if (next < 1) {
+            root.view-month = 12;
+            root.view-year = view-year - 1;
+        } else if (next > 12) {
+            root.view-month = 1;
+            root.view-year = view-year + 1;
+        } else {
+            root.view-month = next;
+        }
+    }
+
+    function pick-day(day: int) {
+        root.sel-year = view-year;
+        root.sel-month = view-month;
+        root.sel-day = day;
+    }
+
+    function goto-today() {
+        root.view-year = root.today-y;
+        root.view-month = root.today-m;
+        root.sel-year = root.today-y;
+        root.sel-month = root.today-m;
+        root.sel-day = root.today-d;
+        root.sel-hour = root.today-hh;
+        root.sel-minute = root.today-mm;
+    }
+
+    function preset-today-nine() {
+        root.goto-today();
+        root.sel-hour = 9;
+        root.sel-minute = 0;
+        root.apply-selection();
+        root.request-close();
+    }
+
+    function preset-tomorrow-nine() {
+        let next = TodoDateMath.add-days(root.today-y, root.today-m, root.today-d, 1);
+        root.sel-year = next.y;
+        root.sel-month = next.m;
+        root.sel-day = next.d;
+        root.sel-hour = 9;
+        root.sel-minute = 0;
+        root.apply-selection();
+        root.request-close();
+    }
+
+    function preset-plus-one-hour() {
+        if (root.today-hh >= 23) {
+            let next = TodoDateMath.add-days(root.today-y, root.today-m, root.today-d, 1);
+            root.sel-year = next.y;
+            root.sel-month = next.m;
+            root.sel-day = next.d;
+            root.sel-hour = 0;
+        } else {
+            root.sel-hour = root.today-hh + 1;
+        }
+        root.sel-minute = root.today-mm;
+        root.apply-selection();
+        root.request-close();
+    }
+
+    function preset-clear() {
+        root.apply("");
+        root.request-close();
+    }
+
+    // Escape 关闭：面板内焦点（SpinBox 等）拒绝 Esc 后传播到此处。
+    FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.request-close();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 4px;
+            Button { text: "‹"; width: 32px; clicked => { root.nav-month(-1); } }
+            Text {
+                text: "\{root.view-year} 年 \{root.view-month} 月";
+                font-weight: 600;
+                font-size: 14px;
+                color: TodoTheme.text;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button { text: "›"; width: 32px; clicked => { root.nav-month(1); } }
+            MiniButton { label: "今天"; width: 48px; clicked => { root.goto-today(); } }
+        }
+        HorizontalLayout {
+            padding-left: 2px;
+            padding-right: 2px;
+            for wd in 7: Text {
+                text: TodoDateMath.weekday-label(wd);
+                color: wd >= 5 ? TodoTheme.text-faint : TodoTheme.text-secondary;
+                font-size: 11px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            spacing: 2px;
+            for row in 6: HorizontalLayout {
+                spacing: 2px;
+                for col in 7: Rectangle {
+                    property <int> idx: row * 7 + col;
+                    property <int> day: root.cell-day(idx);
+                    property <bool> has-day: day > 0;
+                    property <bool> is-selected: has-day && root.sel-year == root.view-year && root.sel-month == root.view-month && root.sel-day == day;
+                    property <bool> is-today: has-day && root.today-y == root.view-year && root.today-m == root.view-month && root.today-d == day;
+                    min-height: 28px;
+                    border-radius: 6px;
+                    background: is-selected ? TodoTheme.accent
+                        : (is-today ? TodoTheme.accent-soft
+                        : (has-day && day-cell-touch.has-hover ? TodoTheme.hover : transparent));
+                    animate background { duration: 100ms; }
+                    day-cell-touch := TouchArea {
+                        mouse-cursor: has-day ? MouseCursor.pointer : MouseCursor.default;
+                        clicked => {
+                            if (has-day) {
+                                root.pick-day(day);
+                            }
+                        }
+                    }
+                    Text {
+                        text: has-day ? "\{day}" : "";
+                        color: is-selected ? #ffffff : (is-today ? TodoTheme.accent : TodoTheme.text);
+                        font-weight: is-selected || is-today ? 700 : 400;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "时间";
+                color: TodoTheme.text-secondary;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            SpinBox { minimum: 0; maximum: 23; value <=> root.sel-hour; width: 64px; }
+            Text {
+                text: ":";
+                color: TodoTheme.text-secondary;
+                vertical-alignment: center;
+            }
+            SpinBox { minimum: 0; maximum: 59; value <=> root.sel-minute; width: 64px; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            MiniButton { label: "今天 9:00"; clicked => { root.preset-today-nine(); } }
+            MiniButton { label: "明天 9:00"; clicked => { root.preset-tomorrow-nine(); } }
+            MiniButton { label: "+1 小时"; clicked => { root.preset-plus-one-hour(); } }
+            MiniButton { label: "清空"; clicked => { root.preset-clear(); } }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.preview-text;
+                color: TodoTheme.accent;
+                font-weight: 600;
+                font-size: 13px;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "确定";
+                primary: true;
+                clicked => {
+                    root.apply-selection();
+                    root.request-close();
                 }
             }
         }
@@ -407,6 +910,9 @@ export component TodoTool inherits Window {
     in-out property <int> create-priority-index: 2;
     in-out property <string> create-event;
     in-out property <string> create-error;
+    // 输入即校验提示（Rust 纯函数回调，空串 = 合法或未填）。
+    in-out property <string> create-event-hint;
+    in-out property <string> edit-event-hint;
 
     // 编辑状态（editing-id < 0 表示不在编辑）。
     in-out property <int> editing-id: -1;
@@ -417,10 +923,21 @@ export component TodoTool inherits Window {
     in-out property <string> edit-error;
     in-out property <bool> confirm-delete: false;
 
+    // 事件时间选择面板（自绘月历，页面根部覆盖层，一次只开一个）。
+    // picker-target：0 = 新建表单，1 = 编辑表单。
+    in-out property <bool> picker-open: false;
+    in-out property <int> picker-target: 0;
+    in-out property <length> picker-x: 8px;
+    in-out property <length> picker-y: 8px;
+
     callback create-item(string, int, string, bool, bool, bool, bool, bool, bool, bool) -> string;
     callback save-item(int, int, int, string, string, bool, bool, bool, bool, bool, bool, bool) -> string;
     callback delete-item(int) -> string;
     callback complete-item(int) -> string;
+    // 选择面板支撑：当前本地时间 / 表单文本解析为日期时间部分 / 输入即校验。
+    callback now-text() -> string;
+    callback event-parts(string) -> EventParts;
+    callback validate-event(string) -> string;
 
     function open-editor(data: TodoItemData) {
         root.editing-id = data.id;
@@ -428,6 +945,7 @@ export component TodoTool inherits Window {
         root.edit-status-index = TodoFormat.status-index(data.status);
         root.edit-priority-index = TodoFormat.priority-index(data.priority);
         root.edit-event = data.event-at;
+        root.edit-event-hint = "";
         // 提醒预设逐位回显：保存走同一组复选框，漏回显 = 静默清空预设。
         edit-reminders.on-time = data.rem-on-time;
         edit-reminders.five-m = data.rem-five;
@@ -440,25 +958,126 @@ export component TodoTool inherits Window {
         root.confirm-delete = false;
     }
 
+    function submit-create() {
+        let error = root.create-item(
+            root.create-title,
+            root.create-priority-index,
+            root.create-event,
+            create-reminders.on-time,
+            create-reminders.five-m,
+            create-reminders.ten-m,
+            create-reminders.thirty-m,
+            create-reminders.one-h,
+            create-reminders.one-d,
+            create-reminders.two-d,
+        );
+        // 先取比较结果再赋值属性：Slint 生成代码中 let 局部变量被属性
+        // setter 移动后不可再用。
+        let created = error == "";
+        root.create-error = error;
+        if (created) {
+            root.create-title = "";
+            root.create-event = "";
+            root.create-event-hint = "";
+            create-reminders.on-time = false;
+            create-reminders.five-m = false;
+            create-reminders.ten-m = false;
+            create-reminders.thirty-m = false;
+            create-reminders.one-h = false;
+            create-reminders.one-d = false;
+            create-reminders.two-d = false;
+        }
+    }
+
+    function submit-save() {
+        let error = root.save-item(
+            root.editing-id,
+            root.edit-status-index,
+            root.edit-priority-index,
+            root.edit-title,
+            root.edit-event,
+            edit-reminders.on-time,
+            edit-reminders.five-m,
+            edit-reminders.ten-m,
+            edit-reminders.thirty-m,
+            edit-reminders.one-h,
+            edit-reminders.one-d,
+            edit-reminders.two-d,
+        );
+        let saved = error == "";
+        root.edit-error = error;
+        if (saved) {
+            root.editing-id = -1;
+        }
+    }
+
+    // 打开选择面板：锚点是触发按钮的窗口绝对坐标，先换算成页面局部坐标
+    // （减去页面自身原点），再右对齐按钮、向下展开，越界收敛到页内边距。
+    // page-scope.focus()：Slint 鼠标点击不转移键盘焦点，纯鼠标开面板后
+    // 无焦点时 Escape 没有接收者；把焦点交给恒可见的 page-scope，Escape
+    // 以它为目标时其 capture 处理器命中。page-scope 恒可见，focus() 无
+    // "先改 visible 再 focus"的时机风险。（注：该路径未能交互验证，见 e8。）
+    function open-picker(target: int, ax: length, ay: length, aw: length) {
+        root.picker-target = target;
+        root.picker-x = (ax + aw - 280px - root.absolute-position.x).clamp(8px, Math.max(8px, root.width - 288px));
+        root.picker-y = Math.max(8px, Math.min(ay + 34px - root.absolute-position.y, root.height - 392px));
+        root.picker-open = true;
+        page-scope.focus();
+        // 面板常驻实例：每次打开重同步视图/选中/今天，与来源字段当前值对齐。
+        picker-panel.opened(target == 0 ? root.create-event : root.edit-event);
+    }
+
+    page-scope := FocusScope {
+        // Escape 语义：先关选择面板，再取消编辑；其余按键全部放行给焦点项。
+        capture-key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                if (root.picker-open) {
+                    root.picker-open = false;
+                } else if (root.editing-id >= 0) {
+                    root.editing-id = -1;
+                    root.confirm-delete = false;
+                } else {
+                    return reject;
+                }
+                return accept;
+            }
+            return reject;
+        }
+
     PageFrame {
         title: root.tool-title;
         VerticalLayout {
             spacing: 8px;
+            Text {
+                text: "进行中 \{root.active-items.length} 项 · 最近一周已办 \{root.recent-done-items.length} 项 · 更早已办 \{root.older-done-items.length} 项";
+                color: TodoTheme.text-secondary;
+                font-size: 12px;
+            }
             if root.load-error != "": Text {
                 text: root.load-error;
-                color: #b3261e;
+                color: TodoTheme.danger;
             }
             if root.reminder-banner != "": Rectangle {
                 height: 44px;
-                background: #fff8e1;
-                border-radius: 4px;
+                background: TodoTheme.warning-bg;
+                border-radius: 6px;
+                // 左侧强调条绝对定位：放进布局会被交叉轴 padding 压短。
+                Rectangle {
+                    x: 0;
+                    y: 0;
+                    width: 3px;
+                    height: 100%;
+                    background: TodoTheme.warning-bar;
+                }
                 HorizontalLayout {
-                    padding-left: 10px;
+                    padding-left: 13px;
                     padding-right: 6px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
                     spacing: 8px;
                     Text {
                         text: "提醒：" + root.reminder-banner;
-                        color: #7a5d00;
+                        color: TodoTheme.warning-text;
                         overflow: elide;
                         vertical-alignment: center;
                         horizontal-stretch: 1;
@@ -470,187 +1089,244 @@ export component TodoTool inherits Window {
                 }
             }
                 // 表单区：新建与编辑互斥替换（visible 切换 + 定高容器，
-                // 布局忽略隐藏分支，列表不跳动）。
+                // 布局忽略隐藏分支，列表不跳动）。卡片内 GridLayout 对齐
+                // 标签列；事件时间支持手输（输入即校验）与月历面板选择。
                 Rectangle {
-                    height: 186px;
+                    height: 216px;
                     VerticalLayout {
                         visible: root.editing-id < 0;
-                        spacing: 6px;
-                        HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: "标题"; width: 44px; vertical-alignment: center; }
-                        title-input := LineEdit {
-                            text <=> root.create-title;
-                            placeholder-text: "要做什么？";
-                            horizontal-stretch: 1;
-                        }
-                        Text { text: "优先级"; width: 48px; vertical-alignment: center; }
-                        ComboBox {
-                            model: ["P0", "P1", "P2", "P3"];
-                            current-index <=> root.create-priority-index;
-                            width: 90px;
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: "事件时间"; width: 58px; vertical-alignment: center; }
-                        LineEdit {
-                            text <=> root.create-event;
-                            placeholder-text: "YYYY-MM-DD HH:mm，可留空";
-                            horizontal-stretch: 1;
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 4px;
-                        Text { text: "提醒"; width: 34px; vertical-alignment: center; }
-                        create-reminders := ReminderChecks { }
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Button {
-                            text: "添加";
-                            primary: true;
-                            clicked => {
-                                let error = root.create-item(
-                                    root.create-title,
-                                    root.create-priority-index,
-                                    root.create-event,
-                                    create-reminders.on-time,
-                                    create-reminders.five-m,
-                                    create-reminders.ten-m,
-                                    create-reminders.thirty-m,
-                                    create-reminders.one-h,
-                                    create-reminders.one-d,
-                                    create-reminders.two-d,
-                                );
-                                // 先取比较结果再赋值属性：Slint 生成代码中
-                                // let 局部变量被属性 setter 移动后不可再用。
-                                let created = error == "";
-                                root.create-error = error;
-                                if (created) {
-                                    root.create-title = "";
-                                    root.create-event = "";
-                                    create-reminders.on-time = false;
-                                    create-reminders.five-m = false;
-                                    create-reminders.ten-m = false;
-                                    create-reminders.thirty-m = false;
-                                    create-reminders.one-h = false;
-                                    create-reminders.one-d = false;
-                                    create-reminders.two-d = false;
+                        FormCard {
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "新建事项";
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: TodoTheme.text;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: "回车快速添加";
+                                        font-size: 11px;
+                                        color: TodoTheme.text-faint;
+                                        horizontal-alignment: right;
+                                        horizontal-stretch: 1;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                GridLayout {
+                                    spacing: 8px;
+                                    Row {
+                                        Text {
+                                            text: "标题";
+                                            min-width: 56px;
+                                            color: TodoTheme.text-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                        title-input := LineEdit {
+                                            text <=> root.create-title;
+                                            placeholder-text: "要做什么？";
+                                            horizontal-stretch: 1;
+                                            accepted => { root.submit-create(); }
+                                        }
+                                        Text {
+                                            text: "优先级";
+                                            min-width: 48px;
+                                            color: TodoTheme.text-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                        ComboBox {
+                                            model: ["P0", "P1", "P2", "P3"];
+                                            current-index <=> root.create-priority-index;
+                                            width: 92px;
+                                        }
+                                    }
+                                    Row {
+                                        Text {
+                                            text: "事件时间";
+                                            min-width: 56px;
+                                            color: TodoTheme.text-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                        create-event-input := LineEdit {
+                                            text <=> root.create-event;
+                                            placeholder-text: "YYYY-MM-DD HH:mm，可留空";
+                                            horizontal-stretch: 1;
+                                            changed text => {
+                                                root.create-event-hint = root.validate-event(root.create-event);
+                                                root.create-error = "";
+                                            }
+                                            accepted => { root.submit-create(); }
+                                        }
+                                        create-picker-btn := Button {
+                                            text: "选择时间";
+                                            clicked => {
+                                                root.open-picker(0, create-picker-btn.absolute-position.x, create-picker-btn.absolute-position.y, create-picker-btn.width);
+                                            }
+                                        }
+                                    }
+                                    Row {
+                                        Text {
+                                            text: "提醒";
+                                            min-width: 56px;
+                                            color: TodoTheme.text-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                        create-reminders := ReminderChecks { horizontal-stretch: 1; }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Button {
+                                        text: "添加";
+                                        primary: true;
+                                        clicked => { root.submit-create(); }
+                                    }
+                                    Text {
+                                        text: root.create-event-hint != "" ? root.create-event-hint : root.create-error;
+                                        color: TodoTheme.danger;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
                                 }
                             }
                         }
-                        Text {
-                            text: root.create-error;
-                            color: #b3261e;
-                            overflow: elide;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
                     }
-                }
                     VerticalLayout {
                         visible: root.editing-id >= 0;
-                        spacing: 6px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Text {
-                                text: "编辑事项 #" + root.editing-id;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                        }
-                        Text { text: "状态"; width: 40px; vertical-alignment: center; }
-                        ComboBox {
-                            model: ["待办", "进行中", "已完成"];
-                            current-index <=> root.edit-status-index;
-                            width: 96px;
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: "标题"; width: 44px; vertical-alignment: center; }
-                        edit-title-input := LineEdit { text <=> root.edit-title; horizontal-stretch: 1; }
-                        Text { text: "优先级"; width: 48px; vertical-alignment: center; }
-                        ComboBox {
-                            model: ["P0", "P1", "P2", "P3"];
-                            current-index <=> root.edit-priority-index;
-                            width: 90px;
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Text { text: "事件时间"; width: 58px; vertical-alignment: center; }
-                        LineEdit {
-                            text <=> root.edit-event;
-                            placeholder-text: "YYYY-MM-DD HH:mm，可留空";
-                            horizontal-stretch: 1;
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 4px;
-                        Text { text: "提醒"; width: 34px; vertical-alignment: center; }
-                        edit-reminders := ReminderChecks { }
-                    }
-                    HorizontalLayout {
-                        spacing: 8px;
-                        Button {
-                            text: "保存";
-                            primary: true;
-                            clicked => {
-                                let error = root.save-item(
-                                    root.editing-id,
-                                    root.edit-status-index,
-                                    root.edit-priority-index,
-                                    root.edit-title,
-                                    root.edit-event,
-                                    edit-reminders.on-time,
-                                    edit-reminders.five-m,
-                                    edit-reminders.ten-m,
-                                    edit-reminders.thirty-m,
-                                    edit-reminders.one-h,
-                                    edit-reminders.one-d,
-                                    edit-reminders.two-d,
-                                );
-                                let saved = error == "";
-                                root.edit-error = error;
-                                if (saved) {
-                                    root.editing-id = -1;
+                        FormCard {
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: "编辑事项 #" + root.editing-id;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: TodoTheme.text;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Text {
+                                        text: "状态";
+                                        color: TodoTheme.text-secondary;
+                                        vertical-alignment: center;
+                                    }
+                                    ComboBox {
+                                        model: ["待办", "进行中", "已完成"];
+                                        current-index <=> root.edit-status-index;
+                                        width: 96px;
+                                    }
+                                }
+                                GridLayout {
+                                    spacing: 8px;
+                                    Row {
+                                        Text {
+                                            text: "标题";
+                                            min-width: 56px;
+                                            color: TodoTheme.text-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                        edit-title-input := LineEdit {
+                                            text <=> root.edit-title;
+                                            horizontal-stretch: 1;
+                                            accepted => { root.submit-save(); }
+                                        }
+                                        Text {
+                                            text: "优先级";
+                                            min-width: 48px;
+                                            color: TodoTheme.text-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                        ComboBox {
+                                            model: ["P0", "P1", "P2", "P3"];
+                                            current-index <=> root.edit-priority-index;
+                                            width: 92px;
+                                        }
+                                    }
+                                    Row {
+                                        Text {
+                                            text: "事件时间";
+                                            min-width: 56px;
+                                            color: TodoTheme.text-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                        edit-event-input := LineEdit {
+                                            text <=> root.edit-event;
+                                            placeholder-text: "YYYY-MM-DD HH:mm，可留空";
+                                            horizontal-stretch: 1;
+                                            changed text => {
+                                                root.edit-event-hint = root.validate-event(root.edit-event);
+                                                root.edit-error = "";
+                                            }
+                                            accepted => { root.submit-save(); }
+                                        }
+                                        edit-picker-btn := Button {
+                                            text: "选择时间";
+                                            clicked => {
+                                                root.open-picker(1, edit-picker-btn.absolute-position.x, edit-picker-btn.absolute-position.y, edit-picker-btn.width);
+                                            }
+                                        }
+                                    }
+                                    Row {
+                                        Text {
+                                            text: "提醒";
+                                            min-width: 56px;
+                                            color: TodoTheme.text-secondary;
+                                            vertical-alignment: center;
+                                        }
+                                        edit-reminders := ReminderChecks { horizontal-stretch: 1; }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Button {
+                                        text: "保存";
+                                        primary: true;
+                                        clicked => { root.submit-save(); }
+                                    }
+                                    if !root.confirm-delete: Button {
+                                        text: "删除";
+                                        clicked => { root.confirm-delete = true; }
+                                    }
+                                    if root.confirm-delete: Button {
+                                        text: "确认删除";
+                                        clicked => {
+                                            let error = root.delete-item(root.editing-id);
+                                            let removed = error == "";
+                                            root.confirm-delete = false;
+                                            if (removed) {
+                                                root.editing-id = -1;
+                                                root.edit-error = "";
+                                            } else {
+                                                root.edit-error = error;
+                                            }
+                                        }
+                                    }
+                                    Button {
+                                        text: "取消";
+                                        clicked => {
+                                            root.editing-id = -1;
+                                            root.confirm-delete = false;
+                                        }
+                                    }
+                                    Text {
+                                        text: root.edit-event-hint != "" ? root.edit-event-hint : root.edit-error;
+                                        color: TodoTheme.danger;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
                                 }
                             }
-                        }
-                        if !root.confirm-delete: Button {
-                            text: "删除";
-                            clicked => { root.confirm-delete = true; }
-                        }
-                        if root.confirm-delete: Button {
-                            text: "确认删除";
-                            clicked => {
-                                let error = root.delete-item(root.editing-id);
-                                let removed = error == "";
-                                root.confirm-delete = false;
-                                if (removed) {
-                                    root.editing-id = -1;
-                                    root.edit-error = "";
-                                } else {
-                                    root.edit-error = error;
-                                }
-                            }
-                        }
-                        Button {
-                            text: "取消";
-                            clicked => { root.editing-id = -1; }
-                        }
-                        Text {
-                            text: root.edit-error;
-                            color: #b3261e;
-                            overflow: elide;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
                         }
                     }
                 }
-            }
             ScrollView {
                 vertical-stretch: 1;
                 VerticalLayout {
@@ -686,6 +1362,34 @@ export component TodoTool inherits Window {
                 }
             }
         }
+    }
+    }
+    // 事件时间选择面板覆盖层：遮罩先声明（后声明者在上层），点击遮罩关闭；
+    // 面板 x/y 已由 open-picker 换算为页面局部坐标。
+    // 必须常驻实例 + visible 切换，不能用 if 条件实例化：Slint 1.17.1 销毁后
+    // 重建含 for 循环的子树时，二次物化会打乱循环索引绑定（月历第 2 次打开
+    // 星期表头/日格全错）。隐藏元素不参与事件分发，遮罩不会挡住页面。
+    Rectangle {
+        visible: root.picker-open;
+        TouchArea {
+            clicked => { root.picker-open = false; }
+        }
+    }
+    picker-panel := DateTimePanel {
+        visible: root.picker-open;
+        x: root.picker-x;
+        y: root.picker-y;
+        initial-text: root.picker-target == 0 ? root.create-event : root.edit-event;
+        apply(text) => {
+            if (root.picker-target == 0) {
+                root.create-event = text;
+            } else {
+                root.edit-event = text;
+            }
+        }
+        request-close() => { root.picker-open = false; }
+        parse-parts(text) => { return root.event-parts(text); }
+        provide-now() => { return root.now-text(); }
     }
 }
 
