@@ -20,17 +20,20 @@
           />
         </el-select>
         <el-checkbox v-model="ignoreTrimWhitespace" size="small">忽略首尾空白</el-checkbox>
+        <el-checkbox v-model="wordWrap" size="small">自动换行</el-checkbox>
+        <el-checkbox v-model="collapseUnchanged" size="small">折叠相同区域</el-checkbox>
       </div>
 
       <div class="diff-toolbar-group diff-toolbar-actions">
         <el-button size="small" @click="swapContent">交换</el-button>
-        <el-button size="small" :disabled="!modifiedContent" @click="copyResult"
+        <el-button size="small" :loading="pasting" @click="pasteToModified">粘贴到右侧</el-button>
+        <el-button size="small" :disabled="!hasModified" @click="copyResult"
           >复制右侧</el-button
         >
-        <el-button size="small" :loading="saving" :disabled="!modifiedContent" @click="saveResult"
+        <el-button size="small" :loading="saving" :disabled="!hasModified" @click="saveResult"
           >导出右侧</el-button
         >
-        <el-button size="small" :disabled="!originalContent && !modifiedContent" @click="clearAll"
+        <el-button size="small" :disabled="!hasOriginal && !hasModified" @click="clearAll"
           >清空</el-button
         >
       </div>
@@ -101,6 +104,8 @@ const diffState = {
   languageMode: "auto",
   renderSideBySide: true,
   ignoreTrimWhitespace: false,
+  wordWrap: false,
+  collapseUnchanged: true,
 };
 </script>
 
@@ -143,12 +148,15 @@ const diffContainer = ref<HTMLElement | null>(null);
 const renderSideBySide = ref(diffState.renderSideBySide);
 const languageMode = ref(diffState.languageMode);
 const ignoreTrimWhitespace = ref(diffState.ignoreTrimWhitespace);
+const wordWrap = ref(diffState.wordWrap);
+const collapseUnchanged = ref(diffState.collapseUnchanged);
 const originalPath = ref(diffState.originalPath);
 const modifiedPath = ref(diffState.modifiedPath);
-const originalContent = ref(diffState.original);
-const modifiedContent = ref(diffState.modified);
+const hasOriginal = ref(!!diffState.original);
+const hasModified = ref(!!diffState.modified);
 const openingSide = ref<Side | "">("");
 const saving = ref(false);
+const pasting = ref(false);
 const summary = ref<DiffSummary>(summarizeDiff(null));
 const activeHunk = ref(-1);
 
@@ -180,6 +188,8 @@ onMounted(() => {
     automaticLayout: true,
     renderSideBySide: renderSideBySide.value,
     ignoreTrimWhitespace: ignoreTrimWhitespace.value,
+    diffWordWrap: wordWrap.value ? "on" : "off",
+    hideUnchangedRegions: { enabled: collapseUnchanged.value },
     diffAlgorithm: "advanced",
     minimap: { enabled: false },
     readOnly: false,
@@ -187,25 +197,30 @@ onMounted(() => {
     scrollbar: { alwaysConsumeMouseWheel: false },
   });
 
-  originalModel = monaco.editor.createModel(originalContent.value, effectiveLanguage.value);
-  modifiedModel = monaco.editor.createModel(modifiedContent.value, effectiveLanguage.value);
+  originalModel = monaco.editor.createModel(diffState.original, effectiveLanguage.value);
+  modifiedModel = monaco.editor.createModel(diffState.modified, effectiveLanguage.value);
   diffEditor.setModel({ original: originalModel, modified: modifiedModel });
   originalChangeDisposable = originalModel.onDidChangeContent(() => {
-    originalContent.value = originalModel?.getValue() ?? "";
+    hasOriginal.value = originalModel ? !originalModel.isEmpty() : false;
   });
   modifiedChangeDisposable = modifiedModel.onDidChangeContent(() => {
-    modifiedContent.value = modifiedModel?.getValue() ?? "";
+    hasModified.value = modifiedModel ? !modifiedModel.isEmpty() : false;
   });
   diffUpdateDisposable = diffEditor.onDidUpdateDiff(updateSummary);
   updateSummary();
 });
 
-watch([renderSideBySide, ignoreTrimWhitespace], ([sideBySide, ignoreWhitespace]) => {
-  diffEditor?.updateOptions({
-    renderSideBySide: sideBySide,
-    ignoreTrimWhitespace: ignoreWhitespace,
-  });
-});
+watch(
+  [renderSideBySide, ignoreTrimWhitespace, wordWrap, collapseUnchanged],
+  ([sideBySide, ignoreWhitespace, wrap, collapse]) => {
+    diffEditor?.updateOptions({
+      renderSideBySide: sideBySide,
+      ignoreTrimWhitespace: ignoreWhitespace,
+      diffWordWrap: wrap ? "on" : "off",
+      hideUnchangedRegions: { enabled: collapse },
+    });
+  },
+);
 
 watch(effectiveLanguage, (language) => {
   if (originalModel) monaco.editor.setModelLanguage(originalModel, language);
@@ -220,8 +235,8 @@ function updateSummary() {
 }
 
 async function openFile(side: Side) {
-  const currentContent = side === "original" ? originalContent.value : modifiedContent.value;
-  if (currentContent) {
+  const hasContent = side === "original" ? hasOriginal.value : hasModified.value;
+  if (hasContent) {
     try {
       await ElMessageBox.confirm(
         `打开文件会替换${side === "original" ? "左" : "右"}侧当前内容。`,
@@ -311,10 +326,36 @@ function navigateHunk(direction: -1 | 1) {
 
 async function copyResult() {
   try {
-    await navigator.clipboard.writeText(modifiedContent.value);
+    await navigator.clipboard.writeText(modifiedModel?.getValue() ?? "");
     ElMessage.success("已复制右侧结果");
   } catch {
     ElMessage.error("复制失败，请检查剪贴板权限");
+  }
+}
+
+async function pasteToModified() {
+  if (hasModified.value) {
+    try {
+      await ElMessageBox.confirm("粘贴会替换右侧当前内容。", "替换当前内容？", {
+        confirmButtonText: "继续",
+        cancelButtonText: "取消",
+        type: "warning",
+      });
+    } catch {
+      return;
+    }
+  }
+  pasting.value = true;
+  try {
+    const text = await navigator.clipboard.readText();
+    if (!modifiedModel) return;
+    modifiedModel.setValue(text);
+    modifiedPath.value = "";
+    ElMessage.success("已载入剪贴板内容");
+  } catch {
+    ElMessage.error("读取剪贴板失败，可直接在右侧编辑器按 Ctrl+V 粘贴");
+  } finally {
+    pasting.value = false;
   }
 }
 
@@ -324,7 +365,10 @@ async function saveResult() {
     const sourceName = modifiedPath.value ? fileNameFromPath(modifiedPath.value) : "result.txt";
     const path = await save({ defaultPath: `diff-${sourceName}` });
     if (!path) return;
-    await invokeToolByChannel("tool:file:write-text", { path, content: modifiedContent.value });
+    await invokeToolByChannel("tool:file:write-text", {
+      path,
+      content: modifiedModel?.getValue() ?? "",
+    });
     ElMessage.success(`已导出 ${fileNameFromPath(path)}`);
   } catch (error) {
     ElMessage.error((error as Error).message || "导出失败");
@@ -334,13 +378,15 @@ async function saveResult() {
 }
 
 onBeforeUnmount(() => {
-  diffState.original = originalModel?.getValue() ?? originalContent.value;
-  diffState.modified = modifiedModel?.getValue() ?? modifiedContent.value;
+  diffState.original = originalModel?.getValue() ?? "";
+  diffState.modified = modifiedModel?.getValue() ?? "";
   diffState.originalPath = originalPath.value;
   diffState.modifiedPath = modifiedPath.value;
   diffState.languageMode = languageMode.value;
   diffState.renderSideBySide = renderSideBySide.value;
   diffState.ignoreTrimWhitespace = ignoreTrimWhitespace.value;
+  diffState.wordWrap = wordWrap.value;
+  diffState.collapseUnchanged = collapseUnchanged.value;
   originalChangeDisposable?.dispose();
   modifiedChangeDisposable?.dispose();
   diffUpdateDisposable?.dispose();
