@@ -190,6 +190,13 @@ let modifiedChangeDisposable: monaco.IDisposable | null = null;
 let diffUpdateDisposable: monaco.IDisposable | null = null;
 let paneActionsObserver: ResizeObserver | null = null;
 
+// setValue 整体替换内容后，Monaco 会把上一轮 diff 的"已可见范围"（空 diff 时等于全文）
+// 继承进新一轮未变化区域计算并立即展开，需要在 diff 重算完成后主动折叠一次。
+type DiffEditorWithCollapse = monaco.editor.IStandaloneDiffEditor & {
+  collapseAllUnchangedRegions(): void;
+};
+let pendingCollapseUnchanged = false;
+
 const originalFileName = computed(() =>
   originalPath.value ? fileNameFromPath(originalPath.value) : "未命名",
 );
@@ -281,6 +288,10 @@ function updateSummary() {
   summary.value = summarizeDiff(changes);
   if (summary.value.hunks === 0) activeHunk.value = -1;
   else if (activeHunk.value >= summary.value.hunks) activeHunk.value = summary.value.hunks - 1;
+  if (pendingCollapseUnchanged && diffEditor) {
+    pendingCollapseUnchanged = false;
+    (diffEditor as DiffEditorWithCollapse).collapseAllUnchangedRegions();
+  }
 }
 
 async function openFile(side: Side) {
@@ -315,6 +326,7 @@ async function openFile(side: Side) {
       modifiedPath.value = result.path;
       modifiedModel?.setValue(result.content);
     }
+    pendingCollapseUnchanged = true;
     ElMessage.success(`已载入 ${fileNameFromPath(result.path)}`);
   } catch (error) {
     ElMessage.error((error as Error).message || "打开文件失败");
@@ -331,6 +343,7 @@ function swapContent() {
   modifiedModel.setValue(originalValue);
   originalPath.value = modifiedPath.value;
   modifiedPath.value = originalFilePath;
+  pendingCollapseUnchanged = true;
 }
 
 async function clearAll() {
@@ -411,6 +424,7 @@ async function pasteToSide(side: Side) {
       modifiedModel.setValue(text);
       modifiedPath.value = "";
     }
+    pendingCollapseUnchanged = true;
     ElMessage.success("已载入剪贴板内容");
   } catch {
     ElMessage.error(
