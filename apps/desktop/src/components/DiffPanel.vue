@@ -26,7 +26,12 @@
 
       <div class="diff-toolbar-group diff-toolbar-actions">
         <el-button size="small" @click="swapContent">交换</el-button>
-        <el-button size="small" :loading="pasting" @click="pasteToModified">粘贴到右侧</el-button>
+        <el-button size="small" :loading="pasting" @click="pasteToSide('original')"
+          >粘贴到左侧</el-button
+        >
+        <el-button size="small" :loading="pasting" @click="pasteToSide('modified')"
+          >粘贴到右侧</el-button
+        >
         <el-button size="small" :disabled="!hasModified" @click="copyResult"
           >复制右侧</el-button
         >
@@ -333,14 +338,19 @@ async function copyResult() {
   }
 }
 
-async function pasteToModified() {
-  if (hasModified.value) {
+async function pasteToSide(side: Side) {
+  const hasContent = side === "original" ? hasOriginal.value : hasModified.value;
+  if (hasContent) {
     try {
-      await ElMessageBox.confirm("粘贴会替换右侧当前内容。", "替换当前内容？", {
-        confirmButtonText: "继续",
-        cancelButtonText: "取消",
-        type: "warning",
-      });
+      await ElMessageBox.confirm(
+        `粘贴会替换${side === "original" ? "左" : "右"}侧当前内容。`,
+        "替换当前内容？",
+        {
+          confirmButtonText: "继续",
+          cancelButtonText: "取消",
+          type: "warning",
+        },
+      );
     } catch {
       return;
     }
@@ -348,12 +358,20 @@ async function pasteToModified() {
   pasting.value = true;
   try {
     const text = await navigator.clipboard.readText();
-    if (!modifiedModel) return;
-    modifiedModel.setValue(text);
-    modifiedPath.value = "";
+    if (side === "original") {
+      if (!originalModel) return;
+      originalModel.setValue(text);
+      originalPath.value = "";
+    } else {
+      if (!modifiedModel) return;
+      modifiedModel.setValue(text);
+      modifiedPath.value = "";
+    }
     ElMessage.success("已载入剪贴板内容");
   } catch {
-    ElMessage.error("读取剪贴板失败，可直接在右侧编辑器按 Ctrl+V 粘贴");
+    ElMessage.error(
+      `读取剪贴板失败，可直接在${side === "original" ? "左" : "右"}侧编辑器按 Ctrl+V 粘贴`,
+    );
   } finally {
     pasting.value = false;
   }
