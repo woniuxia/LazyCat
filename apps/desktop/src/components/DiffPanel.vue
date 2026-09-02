@@ -87,7 +87,6 @@
     <div ref="diffContainer" class="diff-editor-container">
       <div ref="originalActionsEl" class="pane-actions">
         <el-button
-          size="small"
           title="粘贴到左侧"
           :loading="pasting"
           @click="pasteToSide('original')"
@@ -96,17 +95,15 @@
       </div>
       <div ref="modifiedActionsEl" class="pane-actions">
         <el-button
-          size="small"
           title="粘贴到右侧"
           :loading="pasting"
           @click="pasteToSide('modified')"
           >粘贴</el-button
         >
-        <el-button size="small" title="复制右侧内容" :disabled="!hasModified" @click="copyResult"
+        <el-button title="复制右侧内容" :disabled="!hasModified" @click="copyResult"
           >复制</el-button
         >
         <el-button
-          size="small"
           title="导出右侧内容"
           :loading="saving"
           :disabled="!hasModified"
