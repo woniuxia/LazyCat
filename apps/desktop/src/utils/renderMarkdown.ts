@@ -12,7 +12,7 @@ import sql from "highlight.js/lib/languages/sql";
 import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
-import MarkdownIt from "markdown-it";
+import MarkdownIt, { type MarkdownIt as MarkdownItInstance } from "markdown-it";
 import taskLists from "markdown-it-task-lists";
 import "highlight.js/styles/github.css";
 
@@ -42,7 +42,7 @@ const escapeHtml = (text: string): string =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 
-const markdownRenderer: MarkdownIt = new MarkdownIt({
+const markdownRenderer: MarkdownItInstance = new MarkdownIt({
   breaks: false,
   html: false,
   linkify: true,
@@ -55,6 +55,10 @@ const markdownRenderer: MarkdownIt = new MarkdownIt({
     return escapeHtml(code);
   },
 }).use(taskLists, { enabled: false, label: true, labelAfter: true });
+
+// markdown-it 15 升级 linkify-it 至 v6，默认不再识别裸域名（fuzzy link）与带认证信息的 URL。
+// 还原 linkify-it 5（markdown-it 14）的默认行为，保持升级前后渲染一致。
+markdownRenderer.linkify.set({ fuzzyLink: true, urlAuth: true });
 
 const linkOpenRule: NonNullable<typeof markdownRenderer.renderer.rules.link_open> = (
   tokens,
