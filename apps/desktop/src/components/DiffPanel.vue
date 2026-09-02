@@ -196,6 +196,8 @@ type DiffEditorWithCollapse = monaco.editor.IStandaloneDiffEditor & {
   collapseAllUnchangedRegions(): void;
 };
 let pendingCollapseUnchanged = false;
+const MANUAL_PASTE_COLLAPSE_MIN_LINES = 10;
+const pasteDisposables: monaco.IDisposable[] = [];
 
 const originalFileName = computed(() =>
   originalPath.value ? fileNameFromPath(originalPath.value) : "未命名",
@@ -245,6 +247,15 @@ onMounted(() => {
   for (const pane of panes) {
     const dom = pane.getDomNode();
     if (dom) paneActionsObserver.observe(dom);
+    pasteDisposables.push(
+      pane.onDidPaste((e) => {
+        const pastedLines =
+          e.range.endLineNumber - e.range.startLineNumber + (e.range.endColumn > 1 ? 1 : 0);
+        if (pastedLines >= MANUAL_PASTE_COLLAPSE_MIN_LINES) {
+          pendingCollapseUnchanged = true;
+        }
+      }),
+    );
   }
 });
 
@@ -466,6 +477,8 @@ onBeforeUnmount(() => {
   originalChangeDisposable?.dispose();
   modifiedChangeDisposable?.dispose();
   diffUpdateDisposable?.dispose();
+  for (const disposable of pasteDisposables) disposable.dispose();
+  pasteDisposables.length = 0;
   paneActionsObserver?.disconnect();
   paneActionsObserver = null;
   diffEditor?.dispose();
