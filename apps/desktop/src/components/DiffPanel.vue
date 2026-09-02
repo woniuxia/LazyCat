@@ -26,18 +26,6 @@
 
       <div class="diff-toolbar-group diff-toolbar-actions">
         <el-button size="small" @click="swapContent">交换</el-button>
-        <el-button size="small" :loading="pasting" @click="pasteToSide('original')"
-          >粘贴到左侧</el-button
-        >
-        <el-button size="small" :loading="pasting" @click="pasteToSide('modified')"
-          >粘贴到右侧</el-button
-        >
-        <el-button size="small" :disabled="!hasModified" @click="copyResult"
-          >复制右侧</el-button
-        >
-        <el-button size="small" :loading="saving" :disabled="!hasModified" @click="saveResult"
-          >导出右侧</el-button
-        >
         <el-button size="small" :disabled="!hasOriginal && !hasModified" @click="clearAll"
           >清空</el-button
         >
@@ -96,7 +84,37 @@
       </div>
     </div>
 
-    <div ref="diffContainer" class="diff-editor-container"></div>
+    <div ref="diffContainer" class="diff-editor-container">
+      <div ref="originalActionsEl" class="pane-actions">
+        <el-button
+          size="small"
+          title="粘贴到左侧"
+          :loading="pasting"
+          @click="pasteToSide('original')"
+          >粘贴</el-button
+        >
+      </div>
+      <div ref="modifiedActionsEl" class="pane-actions">
+        <el-button
+          size="small"
+          title="粘贴到右侧"
+          :loading="pasting"
+          @click="pasteToSide('modified')"
+          >粘贴</el-button
+        >
+        <el-button size="small" title="复制右侧内容" :disabled="!hasModified" @click="copyResult"
+          >复制</el-button
+        >
+        <el-button
+          size="small"
+          title="导出右侧内容"
+          :loading="saving"
+          :disabled="!hasModified"
+          @click="saveResult"
+          >导出</el-button
+        >
+      </div>
+    </div>
   </section>
 </template>
 
@@ -150,6 +168,8 @@ const languageOptions = [
 ];
 
 const diffContainer = ref<HTMLElement | null>(null);
+const originalActionsEl = ref<HTMLElement | null>(null);
+const modifiedActionsEl = ref<HTMLElement | null>(null);
 const renderSideBySide = ref(diffState.renderSideBySide);
 const languageMode = ref(diffState.languageMode);
 const ignoreTrimWhitespace = ref(diffState.ignoreTrimWhitespace);
@@ -171,6 +191,7 @@ let modifiedModel: monaco.editor.ITextModel | null = null;
 let originalChangeDisposable: monaco.IDisposable | null = null;
 let modifiedChangeDisposable: monaco.IDisposable | null = null;
 let diffUpdateDisposable: monaco.IDisposable | null = null;
+let paneActionsObserver: ResizeObserver | null = null;
 
 const originalFileName = computed(() =>
   originalPath.value ? fileNameFromPath(originalPath.value) : "未命名",
@@ -213,7 +234,33 @@ onMounted(() => {
   });
   diffUpdateDisposable = diffEditor.onDidUpdateDiff(updateSummary);
   updateSummary();
+
+  layoutPaneActions();
+  paneActionsObserver = new ResizeObserver(() => layoutPaneActions());
+  const panes = [diffEditor.getOriginalEditor(), diffEditor.getModifiedEditor()];
+  for (const pane of panes) {
+    const dom = pane.getDomNode();
+    if (dom) paneActionsObserver.observe(dom);
+  }
 });
+
+function layoutPaneActions() {
+  const container = diffContainer.value;
+  if (!container || !diffEditor) return;
+  const containerRect = container.getBoundingClientRect();
+  const anchor = (editor: monaco.editor.ICodeEditor, el: HTMLElement | null) => {
+    if (!el) return;
+    const rect = editor.getDomNode()?.getBoundingClientRect();
+    const visible = !!rect && rect.width > 40 && rect.height > 40;
+    el.style.display = visible ? "flex" : "none";
+    if (!rect || !visible) return;
+    el.style.left = `${Math.round(rect.left - containerRect.left)}px`;
+    el.style.top = `${Math.round(rect.top - containerRect.top)}px`;
+    el.style.width = `${Math.round(rect.width)}px`;
+  };
+  anchor(diffEditor.getOriginalEditor(), originalActionsEl.value);
+  anchor(diffEditor.getModifiedEditor(), modifiedActionsEl.value);
+}
 
 watch(
   [renderSideBySide, ignoreTrimWhitespace, wordWrap, collapseUnchanged],
@@ -408,6 +455,8 @@ onBeforeUnmount(() => {
   originalChangeDisposable?.dispose();
   modifiedChangeDisposable?.dispose();
   diffUpdateDisposable?.dispose();
+  paneActionsObserver?.disconnect();
+  paneActionsObserver = null;
   diffEditor?.dispose();
   originalModel?.dispose();
   modifiedModel?.dispose();
@@ -554,11 +603,38 @@ onBeforeUnmount(() => {
 }
 
 .diff-editor-container {
+  position: relative;
   flex: 1;
   min-height: 220px;
   border: 1px solid var(--lc-border);
   border-radius: var(--lc-radius-md, 10px);
   overflow: hidden;
+}
+
+.pane-actions {
+  position: absolute;
+  z-index: 10;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 6px 16px 0 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.pane-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+
+.diff-editor-container:hover .pane-actions,
+.diff-editor-container:focus-within .pane-actions {
+  opacity: 1;
+}
+
+.diff-editor-container:hover .pane-actions :deep(.el-button),
+.diff-editor-container:focus-within .pane-actions :deep(.el-button) {
+  pointer-events: auto;
 }
 
 @media (max-width: 900px) {
