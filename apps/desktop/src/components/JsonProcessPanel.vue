@@ -24,7 +24,6 @@
         <el-segmented
           :model-value="inputMode"
           :options="INPUT_MODE_OPTIONS"
-          size="small"
           aria-label="输入模式"
           @update:model-value="setInputMode($event as InputMode)"
         />
@@ -35,7 +34,7 @@
         <div class="column-header">
           <div class="column-stats" role="status">{{ statsText(inputStats) }}</div>
           <div class="column-actions">
-            <el-button size="small" data-action="paste-input" @click="pasteIntoInput"
+            <el-button size="small" :icon="DocumentCopy" data-action="paste-input" @click="pasteIntoInput"
               >粘贴</el-button
             >
           </div>
@@ -65,11 +64,17 @@
               v-if="outputMode === 'text' || !outputTreeAvailable"
               v-show="output"
               size="small"
+              :icon="CopyDocument"
               data-action="copy-output"
               @click="copyOutput"
               >复制</el-button
             >
-            <el-button size="small" :disabled="!output" data-action="as-input" @click="backfillInput"
+            <el-button
+              size="small"
+              :icon="Back"
+              :disabled="!output"
+              data-action="as-input"
+              @click="backfillInput"
               >作为输入</el-button
             >
           </div>
@@ -113,6 +118,7 @@ const jsonProcessState = { input: "", output: "" };
 // 数字精度边界:内容经 parse/树内编辑/序列化后,所有数字按 JS number 语义重写,
 // 超过 Number.MAX_SAFE_INTEGER 的大整数会丢失精度(与既有"格式化"行为一致)。
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
+import { Back, CopyDocument, DocumentCopy } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { invokeToolByChannel } from "../bridge/tauri";
 import JsonTreeViewer from "./common/JsonTreeViewer.vue";
@@ -466,16 +472,21 @@ defineExpose({ applyExternalInput });
   gap: 6px;
   flex-shrink: 0;
 }
-.column-actions :deep(.el-button) {
-  min-height: 24px;
-  padding: 4px 10px;
-}
 .output-mode-switch {
   position: absolute;
-  right: 6px;
-  bottom: 6px;
+  right: 8px;
+  bottom: 8px;
   z-index: 1;
-  opacity: 0.85;
+  padding: 2px;
+  background: var(--lc-surface-0);
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  box-shadow: var(--lc-shadow-sm);
+  opacity: 0.9;
+  transition: opacity var(--lc-duration) var(--lc-ease);
+}
+.output-mode-switch:hover {
+  opacity: 1;
 }
 
 @media (max-width: 900px) {
