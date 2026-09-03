@@ -24,8 +24,7 @@ use super::release_package_remote::{
     classify_trust, consume_log_view_token, consume_probe_for_environment, discard_preflight,
     discard_probe, issue_log_view_token, issue_preflight, load_probe, probe_host,
     run_command_preflight, run_remote_preflight, store_probe, validate_remote_dir,
-    validate_remote_file, AuthSecret, CommandRemoteFs, ConsumedPreflight, HostTrust,
-    LogViewAuthorization, PreflightBinding, ProbeSnapshot, RemoteEndpoint, RemoteTarget,
+    validate_remote_file, AuthSecret, HostTrust, LogViewAuthorization, PreflightBinding, ProbeSnapshot, RemoteEndpoint, RemoteTarget,
     SshSocketRegistry,
 };
 use super::release_package_log_follow::{RemoteLogSink, TauriRemoteLogSink};
@@ -947,21 +946,19 @@ fn log_view_start_with_app(
         let endpoint = authorization.endpoint.clone();
         let private_key_path = authorization.private_key_path.clone();
         let expected_fingerprint = authorization.expected_fingerprint.clone();
-        let secret = Mutex::new(authorization.secret.clone());
+        let secret = Mutex::new(authorization.secret);
         Arc::new(move || -> Result<Box<dyn RemoteFs>, String> {
-            let sockets = SshSocketRegistry::new();
             let secret = secret
                 .lock()
                 .map_err(|_| "SSH 认证状态不可用".to_string())?;
-            let remote = CommandRemoteFs::connect(
+            let sockets = SshSocketRegistry::new();
+            super::release_package_remote::connect_command_remote_fs(
                 &endpoint,
                 &private_key_path,
                 &expected_fingerprint,
                 &secret,
                 &sockets,
             )
-            .map_err(|error| error.message)?;
-            Ok(Box::new(remote))
         }) as Arc<dyn Fn() -> Result<Box<dyn RemoteFs>, String> + Send + Sync>
     };
     let sink: Arc<dyn RemoteLogSink> = Arc::new(TauriRemoteLogSink::new(app.clone()));
@@ -982,7 +979,7 @@ fn log_view_cancel(payload: &Value) -> Result<Value, String> {
         .as_str()
         .filter(|value| !value.is_empty())
         .ok_or("sessionId is required")?;
-    super::release_package_log_follow::cancel_manual_session(session_id)?;
+    super::release_package_log_follow::cancel_follow_session(session_id)?;
     Ok(json!({ "ok": true }))
 }
 

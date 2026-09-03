@@ -404,6 +404,22 @@ fn find_session(session_id: &str) -> Option<Arc<RemoteLogFollowSession>> {
         .cloned()
 }
 
+/// 保留最近 `KEEP_STOPPED` 个已停止会话供查看器继续检查，其余已停止会话的缓冲随注册表移除。
+const KEEP_STOPPED: usize = 5;
+
+fn prune_if_over_budget() {
+    let mut sessions = registry().sessions.lock().unwrap();
+    while sessions.len() > KEEP_STOPPED {
+        let Some(index) = sessions
+            .iter()
+            .position(|session| session.stop.load(Ordering::Acquire))
+        else {
+            break;
+        };
+        sessions.remove(index);
+    }
+}
+
 /// 自动跟随：绑定运行（session id = run id）。只创建会话与线程，不参与部署结果。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn attach_run_follow(
@@ -482,7 +498,10 @@ pub(crate) fn start_manual_session_with_idle(
     ));
     session.spawn(connector, backfill_lines);
     // 空闲监视线程：超过时限后请求停止，由跟随线程统一广播流已停止。
+    // 空闲断开同样释放手动会话单槽，避免"已有一个远端日志查看会话在运行"卡死后续手动查看。
     let idle_session = Arc::clone(&session);
+    let idle_session_id = session_id.clone();
+    let poll_interval = idle_timeout.min(Duration::from_millis(250));
     let idle_handle = thread::Builder::new()
         .name("release-package-log-follow-idle".to_string())
         .spawn(move || {
@@ -493,9 +512,14 @@ pub(crate) fn start_manual_session_with_idle(
                 let last = *idle_session.last_activity.lock().unwrap();
                 if idle_expired(last, Instant::now(), idle_timeout) {
                     idle_session.request_stop();
+                    if let Ok(mut manual) = registry().manual_active.lock() {
+                        if manual.as_deref() == Some(idle_session_id.as_str()) {
+                            *manual = None;
+                        }
+                    }
                     return;
                 }
-                thread::sleep(Duration::from_millis(1));
+                thread::sleep(poll_interval);
             }
         })
         .map_err(|error| format!("启动远端日志查看空闲监视失败：{error}"))?;
@@ -517,13 +541,18 @@ pub(crate) fn touch_manual_session(session_id: &str) -> Result<(), String> {
 
 /// 取消手动会话：复用现有取消语义，停止读取并关闭通道。返回是否取消了仍在运行的会话。
 pub(crate) fn cancel_manual_session(session_id: &str) -> Result<bool, String> {
+    cancel_follow_session(session_id)
+}
+
+/// 取消任意跟随会话（手动或自动跟随）：停止读取并关闭通道，返回是否取消了仍在运行的会话。
+/// 手动会话会释放全局单槽；自动跟随会话则在下次运行终态到达前保持创建状态但不再接收。
+pub(crate) fn cancel_follow_session(session_id: &str) -> Result<bool, String> {
     let session = find_session(session_id).ok_or("远端日志查看会话不存在或已结束")?;
-    if session.idle_timeout.is_none() {
-        return Err("远端日志查看会话不是手动会话".into());
-    }
-    if let Ok(mut manual) = registry().manual_active.lock() {
-        if manual.as_deref() == Some(session_id) {
-            *manual = None;
+    if session.idle_timeout.is_some() {
+        if let Ok(mut manual) = registry().manual_active.lock() {
+            if manual.as_deref() == Some(session_id) {
+                *manual = None;
+            }
         }
     }
     let was_active = !session.stop.load(Ordering::Acquire);
@@ -571,7 +600,6 @@ mod tests {
     use super::*;
     use super::super::release_package_deploy::DeployError;
     use std::path::Path;
-    use std::sync::atomic::AtomicBool as StdAtomicBool;
     use std::sync::Mutex as StdMutex;
 
     #[derive(Default)]
@@ -717,19 +745,28 @@ mod tests {
         )
         .unwrap();
         // 空闲监视线程在 idle_timeout 后请求停止，跟随线程随后广播流已停止；
-        // 等待覆盖监测周期与停止广播后，会话应已收口（无需显式取消）。
-        thread::sleep(Duration::from_millis(idle_timeout.as_millis() as u64 + 400));
+        // 轮询等待停止事件，避免并行负载下固定 sleep 不稳定。
+        let stopped = wait_for_stopped(&sink, Duration::from_secs(5));
+        assert!(stopped, "idle timeout must broadcast a stopped event");
         let was_active = cancel_manual_session(&session_id).unwrap_or(false);
         let events = events_of(sink.as_ref());
-        assert!(
-            events
-                .iter()
-                .any(|event| event.kind == RemoteLogEventKind::Stopped),
-            "idle timeout must broadcast a stopped event"
-        );
         assert!(events.iter().all(|event| event.run_id.is_none()));
         // 空闲超时已使会话收口，取消不再视为正在运行。
         assert!(!was_active);
+    }
+
+    fn wait_for_stopped(sink: &RecordingSink, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if events_of(sink)
+                .iter()
+                .any(|event| event.kind == RemoteLogEventKind::Stopped)
+            {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        false
     }
 
     #[test]
@@ -756,6 +793,50 @@ mod tests {
         assert!(!should_auto_follow(true, ""));
         assert!(!should_auto_follow(true, "   "));
         assert!(should_auto_follow(true, "/var/log/app.log"));
+    }
+
+    #[test]
+    fn retry_run_rebinds_a_fresh_follow_session_with_its_own_run_id() {
+        // 上传重试与命令重试是新运行：新 run id 触发新会话（重绑），旧会话已停止不再接收。
+        let sink = Arc::new(RecordingSink::default());
+        attach_run_follow(
+            "run-retry-1",
+            1,
+            7,
+            ReleasePackageEnvironmentKind::Test,
+            "/var/log/app.log",
+            fake_connector(vec![("stdout".to_string(), "first".to_string())]),
+            Arc::clone(&sink) as Arc<dyn RemoteLogSink>,
+            500,
+        );
+        stop_run_follow("run-retry-1");
+        attach_run_follow(
+            "run-retry-2",
+            1,
+            7,
+            ReleasePackageEnvironmentKind::Test,
+            "/var/log/app.log",
+            fake_connector(vec![("stdout".to_string(), "second".to_string())]),
+            Arc::clone(&sink) as Arc<dyn RemoteLogSink>,
+            500,
+        );
+        stop_run_follow("run-retry-2");
+
+        let events = events_of(sink.as_ref());
+        let first_lines = events
+            .iter()
+            .filter(|event| event.kind == RemoteLogEventKind::Line && event.session_id == "run-retry-1")
+            .collect::<Vec<_>>();
+        let second_lines = events
+            .iter()
+            .filter(|event| event.kind == RemoteLogEventKind::Line && event.session_id == "run-retry-2")
+            .collect::<Vec<_>>();
+        assert_eq!(first_lines.len(), 1);
+        assert_eq!(first_lines[0].line.as_deref(), Some("first"));
+        assert_eq!(second_lines.len(), 1);
+        assert_eq!(second_lines[0].line.as_deref(), Some("second"));
+        // 旧会话不写入新会话缓冲：两个会话各有一条自己的行。
+        assert_eq!(events.iter().filter(|event| event.kind == RemoteLogEventKind::Line).count(), 2);
     }
 
     #[test]
@@ -801,6 +882,29 @@ mod tests {
         assert!(events.iter().all(|event| {
             event.environment_id == 1 && event.project_id == 7
         }));
+    }
+
+    #[test]
+    fn cancel_follow_session_stops_an_auto_follow_run_session() {
+        // 面板「停止跟随」可能作用于自动跟随会话（session id = run id），应能取消而不报错。
+        let sink = Arc::new(RecordingSink::default());
+        let connector = fake_connector(vec![("stdout".to_string(), "boot".to_string())]);
+        attach_run_follow(
+            "run-auto-cancel",
+            1,
+            7,
+            ReleasePackageEnvironmentKind::Test,
+            "/var/log/app.log",
+            connector,
+            Arc::clone(&sink) as Arc<dyn RemoteLogSink>,
+            500,
+        );
+        let was_active = cancel_follow_session("run-auto-cancel").unwrap();
+        assert!(was_active);
+        let events = events_of(sink.as_ref());
+        assert!(events
+            .iter()
+            .any(|event| event.kind == RemoteLogEventKind::Stopped));
     }
 
     #[test]
@@ -964,6 +1068,8 @@ mod tests {
             500,
         );
         assert!(third.is_ok());
+        // 释放全局手动会话单槽，避免污染后续测试。
+        cancel_manual_session(&third.unwrap()).unwrap();
     }
 }
 

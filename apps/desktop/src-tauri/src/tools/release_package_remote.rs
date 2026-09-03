@@ -890,6 +890,20 @@ pub struct CommandRemoteFs {
     session: Session,
 }
 
+/// 以一次性凭据建立命令型 SSH 连接（用于跟随会话等只跑命令的连接）。
+/// 返回的 Box<dyn RemoteFs> 支持 tail_log 持续跟随。
+pub fn connect_command_remote_fs(
+    endpoint: &RemoteEndpoint,
+    private_key_path: &str,
+    expected_fingerprint: &str,
+    secret: &AuthSecret,
+    sockets: &SshSocketRegistry,
+) -> Result<Box<dyn RemoteFs>, String> {
+    CommandRemoteFs::connect(endpoint, private_key_path, expected_fingerprint, secret, sockets)
+        .map(|remote| Box::new(remote) as Box<dyn RemoteFs>)
+        .map_err(|error| error.message)
+}
+
 impl CommandRemoteFs {
     pub fn connect(
         endpoint: &RemoteEndpoint,
@@ -1517,11 +1531,12 @@ pub fn discard_probe(token: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        authenticate_for_test, classify_trust, consume_preflight, consume_probe, create_session,
-        discard_preflight, discard_probe, issue_preflight, load_probe, posix_single_quote,
-        probe_host, run_remote_preflight, store_probe, validate_remote_dir, validate_remote_file,
-        validate_target_relationships, AuthSecret, HostTrust, PreflightBinding, PreflightStore,
-        ProbeSnapshot, RemoteEndpoint, RemoteTarget, SftpRemoteFs, SshSocketRegistry,
+        authenticate_for_test, build_log_tail_command, classify_trust, consume_preflight,
+        consume_probe, create_session, discard_preflight, discard_probe, issue_preflight,
+        load_probe, log_tail_backfill_lines, posix_single_quote, probe_host, run_remote_preflight,
+        store_probe, validate_remote_dir, validate_remote_file, validate_target_relationships,
+        AuthSecret, HostTrust, PreflightBinding, PreflightStore, ProbeSnapshot, RemoteEndpoint,
+        RemoteTarget, SftpRemoteFs, SshSocketRegistry,
     };
     use crate::tools::release_package_artifact::ArtifactManifest;
     use crate::tools::release_package_deploy::{
@@ -1564,6 +1579,19 @@ mod tests {
             posix_single_quote("/srv/customer's app"),
             "'/srv/customer'\"'\"'s app'"
         );
+    }
+
+    #[test]
+    fn log_tail_command_backfills_500_lines_and_quotes_the_path() {
+        assert_eq!(
+            build_log_tail_command("/var/log/app.log", log_tail_backfill_lines()),
+            "tail -n 500 -F '/var/log/app.log'"
+        );
+        assert_eq!(
+            build_log_tail_command("/srv/app's.log", 42),
+            "tail -n 42 -F '/srv/app'\"'\"'s.log'"
+        );
+        assert_eq!(log_tail_backfill_lines(), 500);
     }
 
     #[test]

@@ -1588,22 +1588,70 @@ describe("ReleasePackagePanel", () => {
     expect(source).not.toContain("mode: startMode.value");
   });
 
-  it("declares the remote log status area, viewer actions and config field", () => {
-    expect(source).toContain("remote-log-status");
-    expect(source).toContain("远端日志跟随中");
-    expect(source).toContain("流已停止");
-    expect(source).toContain("已丢弃");
-    expect(source).toContain("暂停跟随");
-    expect(source).toContain("恢复跟随");
-    expect(source).toContain("清屏");
-    expect(source).toContain("复制");
-    expect(source).toContain("导出");
-    expect(source).toContain("搜索远端日志");
-    expect(source).toContain("停止跟随");
-    expect(source).toContain("手动查看远端日志");
-    expect(source).toContain("v-model=\"environmentDraft.backendLogPath\"");
-    expect(source).toContain("tail -n 500 -F");
-    expect(source).toContain("留空表示不启用远端日志跟随");
+  it("mounts the backend log path field inside the server upload target section", async () => {
+    const project: ReleasePackageProject = {
+      ...mountedProject,
+      environments: [
+        {
+          ...createEmptyReleasePackageEnvironmentDraft(),
+          id: 41,
+          projectId: 7,
+          environment: "test",
+          configured: true,
+          packageType: "server_upload",
+          frontendBuildCommand: "pnpm build:test",
+          frontendArtifactPath: "dist",
+          backendBuildCommand: "mvn package -Ptest",
+          backendArtifactPath: "target/portal.jar",
+          sshAuthType: "private_key",
+          sshHost: "deploy.internal",
+          sshPort: 22,
+          sshUsername: "deploy",
+          sshPrivateKeyPath: "C:\\keys\\deploy",
+          frontendRemoteDir: "/srv/portal/web",
+          backendRemotePath: "/srv/portal/portal.jar",
+          backendLogPath: "/var/log/portal/app.log",
+          createdAt: "2026-07-28T00:00:00Z",
+          updatedAt: "2026-07-28T00:00:00Z",
+        },
+        {
+          ...createEmptyReleasePackageEnvironmentDraft(),
+          id: 42,
+          projectId: 7,
+          environment: "production",
+          configured: true,
+          packageType: "local_archive",
+          frontendBuildCommand: "pnpm build:prod",
+          frontendArtifactPath: "dist",
+          backendBuildCommand: "mvn package -Pprod",
+          backendArtifactPath: "target/portal.jar",
+          createdAt: "2026-07-28T00:00:00Z",
+          updatedAt: "2026-07-28T00:00:00Z",
+        },
+      ],
+    };
+    panelHarness.invoke.mockReset();
+    panelHarness.invoke.mockImplementation(async (channel: string) => {
+      if (channel === "tool:release-package:project-list") return { projects: [project] };
+      if (channel === "tool:vault:meta-list") return [];
+      return {};
+    });
+    const { default: ReleasePackagePanel } = await import("./ReleasePackagePanel.vue");
+    const renderer = createPanelRenderer();
+    const root = hostNode("root");
+    const app = renderer.createApp(ReleasePackagePanel);
+    registerElementStubs(app);
+    app.mount(root);
+    await flushMountedPanel();
+
+    // 原保存配置携带后端日志路径，且表单呈现已配置路径。
+    const logPathInput = findNode(
+      root,
+      (node) => node.props.modelValue === "/var/log/portal/app.log",
+    );
+    expect(logPathInput).not.toBeNull();
+    expect(findButton(root, "手动查看远端日志")).not.toBeNull();
+    app.unmount();
   });
 
   it("renders three remote log states from the dedicated event channel", async () => {

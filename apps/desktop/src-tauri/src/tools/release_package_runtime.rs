@@ -2037,15 +2037,13 @@ fn execute_deployment_request(
                 let secret = secret
                     .lock()
                     .map_err(|_| "SSH 认证状态不可用".to_string())?;
-                let remote = CommandRemoteFs::connect(
+                super::release_package_remote::connect_command_remote_fs(
                     &binding.endpoint,
                     &binding.private_key_path,
                     &expected_fingerprint,
                     &secret,
                     ssh_sockets.as_ref(),
                 )
-                .map_err(|error| error.message)?;
-                Ok(Box::new(remote))
             }) as Arc<dyn Fn() -> Result<Box<dyn RemoteFs>, String> + Send + Sync>
         };
         attach_run_follow(
@@ -2924,8 +2922,11 @@ pub fn command_retry(
                 &authorization.secret,
                 worker_ssh_sockets.as_ref(),
             );
-            if remote.is_ok()
-                && should_auto_follow(true, &thread_project.backend_log_path)
+            // 命令重试只重跑失败的上传后命令；仅当其中含后端命令且配置了日志路径时重绑跟随。
+            let retry_includes_backend = commands
+                .iter()
+                .any(|command| command.target == ReleaseTarget::Backend);
+            if remote.is_ok() && should_auto_follow(retry_includes_backend, &thread_project.backend_log_path)
             {
                 let connector = {
                     let binding = authorization.binding.clone();
@@ -2933,15 +2934,13 @@ pub fn command_retry(
                     let secret = authorization.secret.clone();
                     let ssh_sockets = worker_ssh_sockets.clone();
                     Arc::new(move || -> Result<Box<dyn RemoteFs>, String> {
-                        let remote = CommandRemoteFs::connect(
+                        super::release_package_remote::connect_command_remote_fs(
                             &binding.endpoint,
                             &binding.private_key_path,
                             &expected_fingerprint,
                             &secret,
                             ssh_sockets.as_ref(),
                         )
-                        .map_err(|error| error.message)?;
-                        Ok(Box::new(remote))
                     }) as Arc<dyn Fn() -> Result<Box<dyn RemoteFs>, String> + Send + Sync>
                 };
                 attach_run_follow(
@@ -3600,6 +3599,166 @@ mod pipeline_tests {
             live.statuses.lock().unwrap().last().unwrap().status,
             "succeeded"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn remote_log_events_never_reach_the_persistence_writer_or_any_lane() {
+        use std::collections::VecDeque;
+        // 远端日志走独立 RemoteLogSink（运行时传递 TauriRemoteLogSink），
+        // PersistentEventSink 只实现 EventSink（log/status/notification），结构上收不到 remote_log。
+        let root = TestDir::new();
+        let identity = run_identity("remote-log-bypass");
+        let live: Arc<dyn EventSink> = Arc::new(CollectingSink::default());
+        let persistent = PersistentEventSink::new_at(
+            Arc::clone(&live),
+            identity.clone(),
+            &root.0,
+            "server_upload",
+            None,
+            None,
+        );
+        let remote_events = Arc::new(Mutex::new(Vec::<RemoteLogEvent>::new()));
+        let recording: Arc<dyn RemoteLogSink> = Arc::new(RecordingRemoteLogSink {
+            events: Arc::clone(&remote_events),
+        });
+        let follow_lines = Arc::new(Mutex::new(VecDeque::from(vec![(
+            "stdout".to_string(),
+            "remote secret line".to_string(),
+        )])));
+        let connector = Arc::new(move || -> Result<Box<dyn RemoteFs>, String> {
+            Ok(Box::new(RemoteLogOnlyFake {
+                lines: Arc::clone(&follow_lines),
+            }))
+        }) as Arc<dyn Fn() -> Result<Box<dyn RemoteFs>, String> + Send + Sync>;
+        attach_run_follow(
+            &identity.run_id,
+            identity.environment_id,
+            identity.project_id,
+            identity.environment,
+            "/var/log/app.log",
+            connector,
+            recording,
+            crate::tools::release_package_remote::log_tail_backfill_lines(),
+        );
+        stop_run_follow(&identity.run_id);
+
+        // 远端行只进入专用 RemoteLogSink。
+        let delivered = remote_events.lock().unwrap();
+        assert!(delivered
+            .iter()
+            .any(|event| event.kind == crate::tools::release_package_log_follow::RemoteLogEventKind::Line));
+        assert!(delivered.iter().any(|event| {
+            matches!(
+                event.kind,
+                crate::tools::release_package_log_follow::RemoteLogEventKind::Stopped
+            )
+        }));
+        drop(delivered);
+        // 持久化 writer 未收到任何行：目录可能在 writer 创建时已存在，
+        // 但不应有任何 lane 段文件（frontend/backend/upload-start.log）。
+        let run_dir = root.0.join("projects/7/runs/remote-log-bypass");
+        for lane in ["frontend-start.log", "backend-start.log", "upload-start.log"] {
+            assert!(
+                !run_dir.join(lane).exists(),
+                "remote log content must never create a lane file: {lane}"
+            );
+        }
+        // 运行事件继续正常流向持久化 writer（对照：log/status 走 PersistentEventSink）。
+        emit_status(&persistent, &identity, "running", "overall", None, None);
+    }
+
+    struct RecordingRemoteLogSink {
+        events: Arc<Mutex<Vec<RemoteLogEvent>>>,
+    }
+
+    impl RemoteLogSink for RecordingRemoteLogSink {
+        fn remote_log(&self, event: RemoteLogEvent) {
+            self.events.lock().unwrap().push(event);
+        }
+    }
+
+    struct RemoteLogOnlyFake {
+        lines: Arc<Mutex<VecDeque<(String, String)>>>,
+    }
+
+    impl RemoteFs for RemoteLogOnlyFake {
+        fn metadata(
+            &self,
+            _path: &str,
+        ) -> Result<Option<crate::tools::release_package_deploy::RemoteMetadata>, DeployError>
+        {
+            Ok(None)
+        }
+
+        fn create_dir(&mut self, _path: &str) -> Result<(), DeployError> {
+            Ok(())
+        }
+
+        fn read_dir(
+            &self,
+            _path: &str,
+        ) -> Result<Vec<crate::tools::release_package_deploy::RemoteDirEntry>, DeployError>
+        {
+            Ok(Vec::new())
+        }
+
+        fn write_file(
+            &mut self,
+            _remote_path: &str,
+            _local_path: &Path,
+            _cancelled: &std::sync::atomic::AtomicBool,
+            _progress: &mut dyn FnMut(u64),
+        ) -> Result<(), DeployError> {
+            Ok(())
+        }
+
+        fn extract_tar_gz(
+            &mut self,
+            _archive_path: &str,
+            _destination: &str,
+            _cancelled: &std::sync::atomic::AtomicBool,
+        ) -> Result<(), DeployError> {
+            Ok(())
+        }
+
+        fn rename(&mut self, _source: &str, _target: &str) -> Result<(), DeployError> {
+            Ok(())
+        }
+
+        fn remove_tree(&mut self, _path: &str) -> Result<(), DeployError> {
+            Ok(())
+        }
+
+        fn execute_command(
+            &mut self,
+            _command: &str,
+            _cancelled: &std::sync::atomic::AtomicBool,
+            _output: &mut dyn FnMut(&str, String),
+        ) -> Result<crate::tools::release_package_deploy::RemoteCommandResult, DeployError>
+        {
+            Ok(crate::tools::release_package_deploy::RemoteCommandResult { exit_code: 0 })
+        }
+
+        fn tail_log(
+            &mut self,
+            _path: &str,
+            _lines: u32,
+            cancelled: &std::sync::atomic::AtomicBool,
+            output: &mut dyn FnMut(&str, String),
+        ) -> Result<crate::tools::release_package_deploy::RemoteCommandResult, DeployError>
+        {
+            loop {
+                let Some((stream, line)) = self.lines.lock().unwrap().pop_front() else {
+                    if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                        return Err(DeployError::cancelled_command());
+                    }
+                    thread::sleep(Duration::from_millis(1));
+                    continue;
+                };
+                output(&stream, line);
+            }
+        }
     }
 
     #[test]
