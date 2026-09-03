@@ -51,7 +51,22 @@
         />
       </div>
       <div class="output-wrap">
-        <div class="column-stats" role="status">{{ statsText(outputStats) }}</div>
+        <div class="output-header">
+          <div class="column-stats" role="status">{{ statsText(outputStats) }}</div>
+          <div class="output-actions">
+            <el-button
+              v-if="outputMode === 'text' || !outputTreeAvailable"
+              v-show="output"
+              size="small"
+              data-action="copy-output"
+              @click="copyOutput"
+              >复制</el-button
+            >
+            <el-button size="small" :disabled="!output" data-action="as-input" @click="backfillInput"
+              >作为输入</el-button
+            >
+          </div>
+        </div>
         <template v-if="outputMode === 'text' || !outputTreeAvailable">
           <MonacoPane
             ref="outputEditorRef"
@@ -69,19 +84,6 @@
           :copy-text="output"
           aria-label="处理结果树形查看"
         />
-        <div class="output-actions">
-          <el-button
-            v-if="outputMode === 'text' || !outputTreeAvailable"
-            v-show="output"
-            size="small"
-            data-action="copy-output"
-            @click="copyOutput"
-            >复制</el-button
-          >
-          <el-button size="small" :disabled="!output" data-action="as-input" @click="backfillInput"
-            >作为输入</el-button
-          >
-        </div>
         <el-segmented
           v-if="outputTreeAvailable"
           class="output-mode-switch"
@@ -410,27 +412,35 @@ defineExpose({ applyExternalInput });
 }
 .output-wrap :deep(.monaco-pane) {
   flex: 1 1 auto;
-  /* 相对定位 + 0 层叠:Monaco 内部 widget 收进自己上下文,悬浮按钮才能压在其上 */
+  /* 相对定位 + 0 层叠:Monaco 内部 widget 收进自己上下文,悬浮的切换控件才能压在其上 */
   position: relative;
   z-index: 0;
 }
 .output-wrap .output-tree {
   flex: 1 1 auto;
 }
+.output-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+.output-header .column-stats {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .output-actions {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  z-index: 1;
   display: flex;
   gap: 6px;
+  flex-shrink: 0;
 }
 .output-actions :deep(.el-button) {
-  opacity: 0.75;
-  transition: opacity 0.15s;
-}
-.output-actions :deep(.el-button:hover) {
-  opacity: 1;
+  min-height: 24px;
+  padding: 4px 10px;
 }
 .output-mode-switch {
   position: absolute;
