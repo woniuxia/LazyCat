@@ -142,6 +142,7 @@ const SegmentedStub = defineComponent({
 let Panel: typeof import("./JsonProcessPanel.vue").default;
 const mountedApps: Array<{ app: App }> = [];
 let clipboardWrite: ReturnType<typeof vi.fn>;
+let clipboardRead: ReturnType<typeof vi.fn>;
 
 function mountPanel(): HTMLElement {
   const root = document.createElement("div");
@@ -195,9 +196,10 @@ beforeEach(async () => {
   harness.invoke.mockReset();
   harness.gate.mockImplementation(defaultGate);
   clipboardWrite = vi.fn().mockResolvedValue(undefined);
+  clipboardRead = vi.fn().mockResolvedValue("");
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
-    value: { writeText: clipboardWrite },
+    value: { writeText: clipboardWrite, readText: clipboardRead },
   });
   vi.resetModules();
   Panel = (await import("./JsonProcessPanel.vue")).default;
@@ -313,6 +315,32 @@ describe("JsonProcessPanel 解析失败定位", () => {
     const expected = parseJsonErrorLocation(message) ?? jsonParseErrorPosition(text, message);
     expect(expected).not.toBeNull();
     expect(call.args).toEqual([expected!.line, expected!.column]);
+  });
+});
+
+describe("JsonProcessPanel 一键粘贴", () => {
+  it("pastes clipboard text into the input area with a success toast", async () => {
+    const root = mountPanel();
+    clipboardRead.mockResolvedValue('{"paste":1}');
+    button(root, "paste-input")!.click();
+    await settle();
+    expect(inputTextarea(root)!.value).toBe('{"paste":1}');
+    expect(harness.success).toHaveBeenCalledWith("已粘贴到输入区");
+  });
+
+  it("reports empty and unreadable clipboards explicitly", async () => {
+    const root = mountPanel();
+
+    clipboardRead.mockResolvedValue("");
+    button(root, "paste-input")!.click();
+    await settle();
+    expect(harness.warning).toHaveBeenCalledWith("剪贴板为空");
+    expect(inputTextarea(root)!.value).toBe("");
+
+    clipboardRead.mockRejectedValue(new Error("permission denied"));
+    button(root, "paste-input")!.click();
+    await settle();
+    expect(harness.error).toHaveBeenCalledWith(expect.stringContaining("读取剪贴板失败"));
   });
 });
 

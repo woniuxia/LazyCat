@@ -32,7 +32,14 @@
     </div>
     <div class="editor-area">
       <div class="editor-column">
-        <div class="column-stats" role="status">{{ statsText(inputStats) }}</div>
+        <div class="column-header">
+          <div class="column-stats" role="status">{{ statsText(inputStats) }}</div>
+          <div class="column-actions">
+            <el-button size="small" data-action="paste-input" @click="pasteIntoInput"
+              >粘贴</el-button
+            >
+          </div>
+        </div>
         <MonacoPane
           v-if="inputMode === 'text'"
           ref="inputEditorRef"
@@ -51,9 +58,9 @@
         />
       </div>
       <div class="output-wrap">
-        <div class="output-header">
+        <div class="column-header">
           <div class="column-stats" role="status">{{ statsText(outputStats) }}</div>
-          <div class="output-actions">
+          <div class="column-actions">
             <el-button
               v-if="outputMode === 'text' || !outputTreeAvailable"
               v-show="output"
@@ -240,6 +247,27 @@ function copyOutput() {
 }
 
 /**
+ * 一键粘贴:读取剪贴板文本写回输入区,复用 applyExternalInput 的外部换文档路径,
+ * 树形模式下由 watch(input) 闸门决定重建树或切回文本。
+ */
+async function pasteIntoInput() {
+  let text: string;
+  try {
+    text = await navigator.clipboard.readText();
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    ElMessage.error(`读取剪贴板失败: ${message}`);
+    return;
+  }
+  if (!text) {
+    ElMessage.warning("剪贴板为空");
+    return;
+  }
+  applyExternalInput(text);
+  ElMessage.success("已粘贴到输入区");
+}
+
+/**
  * 解析失败定位:优先取消息自带行列(Rust 侧 serde 风格),浏览器端 JSON.parse
  * 只有字符偏移则用 jsonParseErrorPosition 按 input 文本换算;无可用位置跳过。
  * 定位延后到下一帧:ensureTextMode 刚切换树形→文本时 Monaco 尚未挂载。
@@ -419,7 +447,7 @@ defineExpose({ applyExternalInput });
 .output-wrap .output-tree {
   flex: 1 1 auto;
 }
-.output-header {
+.column-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -427,18 +455,18 @@ defineExpose({ applyExternalInput });
   flex-shrink: 0;
   min-width: 0;
 }
-.output-header .column-stats {
+.column-header .column-stats {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.output-actions {
+.column-actions {
   display: flex;
   gap: 6px;
   flex-shrink: 0;
 }
-.output-actions :deep(.el-button) {
+.column-actions :deep(.el-button) {
   min-height: 24px;
   padding: 4px 10px;
 }
