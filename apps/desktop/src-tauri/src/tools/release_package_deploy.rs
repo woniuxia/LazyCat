@@ -185,6 +185,20 @@ pub trait RemoteFs: Send {
         let _ = timeout;
         self.execute_command(command, cancelled, output)
     }
+
+    /// 远端日志跟随：执行 `tail -n <lines> -F <path>` 回填最近行并持续跟随远端日志文件。
+    /// 实现负责在取消时关闭通道并返回；不支持跟随的连接返回显式错误。
+    fn tail_log(
+        &mut self,
+        _path: &str,
+        _lines: u32,
+        cancelled: &AtomicBool,
+        output: &mut dyn FnMut(&str, String),
+    ) -> Result<RemoteCommandResult, DeployError> {
+        let _ = cancelled;
+        let _ = output;
+        Err(DeployError::failed("该连接不支持远端日志跟随"))
+    }
 }
 
 #[derive(Clone, Debug)]

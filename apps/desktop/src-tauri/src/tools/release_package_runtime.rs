@@ -21,6 +21,10 @@ use super::release_package_deploy::{
     DeploymentSuccess, DeploymentTarget, RemoteFs,
 };
 use super::release_package_log::{LogLane, PersistenceWarning, RunLogDescriptor, RunLogWriter};
+use super::release_package_log_follow::{
+    attach_run_follow, should_auto_follow, shutdown_all as shutdown_follow_sessions,
+    stop_run_follow, RemoteLogEvent, RemoteLogSink, TauriRemoteLogSink,
+};
 #[cfg(test)]
 use super::release_package_model::ReleasePackageType;
 use super::release_package_model::{
@@ -766,6 +770,7 @@ fn emit_terminal_result(
     result: Result<PipelineSummary, PipelineError>,
     emit_package_logs: bool,
 ) {
+    stop_run_follow(&identity.run_id);
     let (status, archive_path, mut error, retry_descriptor) = match result {
         Ok(summary) => (
             summary.status,
@@ -1859,6 +1864,7 @@ fn run_deployment_phase(
     upload_stop: Arc<AtomicBool>,
     ssh_sockets: &Arc<SshSocketRegistry>,
     sink: Arc<dyn EventSink>,
+    remote_log_sink: Arc<dyn RemoteLogSink>,
 ) -> PipelineSummary {
     if !package_can_upload(&summary) {
         return summary;
@@ -1885,6 +1891,8 @@ fn run_deployment_phase(
         upload_stop,
         ssh_sockets,
         Arc::clone(&sink),
+        Arc::clone(&remote_log_sink),
+        &project.backend_log_path,
     );
     run_health_check(
         identity,
@@ -1893,6 +1901,15 @@ fn run_deployment_phase(
         cancelled.as_ref(),
         sink.as_ref(),
     )
+}
+
+/// 判断本次部署是否包含后端目标且后端已提交。
+fn committed_backend(summary: &PipelineSummary) -> bool {
+    summary.remote_committed
+        && summary
+            .manifests
+            .iter()
+            .any(|manifest| manifest.target == ReleaseTarget::Backend)
 }
 
 fn execute_deployment_request(
@@ -1906,6 +1923,8 @@ fn execute_deployment_request(
     upload_stop: Arc<AtomicBool>,
     ssh_sockets: &Arc<SshSocketRegistry>,
     sink: Arc<dyn EventSink>,
+    remote_log_sink: Arc<dyn RemoteLogSink>,
+    backend_log_path: &str,
 ) -> PipelineSummary {
     if let Err(error) =
         prepare_frontend_transfers(identity, &mut request, cancelled.as_ref(), sink.as_ref())
@@ -2007,6 +2026,39 @@ fn execute_deployment_request(
     let retry_commands = commands.clone();
     let (mut summary, control) = resolve_deployment_result(summary, deploy_result);
     summary = preserve_retry_commands(summary, retry_commands);
+    if summary.remote_committed && should_auto_follow(committed_backend(&summary), backend_log_path)
+    {
+        let connector = {
+            let binding = Arc::clone(&binding);
+            let expected_fingerprint = Arc::clone(&expected_fingerprint);
+            let secret = Arc::clone(&secret);
+            let ssh_sockets = Arc::clone(ssh_sockets);
+            Arc::new(move || -> Result<Box<dyn RemoteFs>, String> {
+                let secret = secret
+                    .lock()
+                    .map_err(|_| "SSH 认证状态不可用".to_string())?;
+                let remote = CommandRemoteFs::connect(
+                    &binding.endpoint,
+                    &binding.private_key_path,
+                    &expected_fingerprint,
+                    &secret,
+                    ssh_sockets.as_ref(),
+                )
+                .map_err(|error| error.message)?;
+                Ok(Box::new(remote))
+            }) as Arc<dyn Fn() -> Result<Box<dyn RemoteFs>, String> + Send + Sync>
+        };
+        attach_run_follow(
+            &identity.run_id,
+            identity.environment_id,
+            identity.project_id,
+            identity.environment,
+            backend_log_path,
+            connector,
+            Arc::clone(&remote_log_sink),
+            super::release_package_remote::log_tail_backfill_lines(),
+        );
+    }
     if summary.remote_committed {
         emit_system_log(sink.as_ref(), identity, "upload", "服务器上传完成");
         if let Some(control) = control {
@@ -2095,6 +2147,7 @@ fn run_retry_deployment_phase(
     upload_stop: Arc<AtomicBool>,
     ssh_sockets: &Arc<SshSocketRegistry>,
     sink: Arc<dyn EventSink>,
+    remote_log_sink: Arc<dyn RemoteLogSink>,
 ) -> PipelineSummary {
     let commands = retry.descriptor.commands.clone();
     let summary = PipelineSummary {
@@ -2128,6 +2181,8 @@ fn run_retry_deployment_phase(
         upload_stop,
         ssh_sockets,
         Arc::clone(&sink),
+        Arc::clone(&remote_log_sink),
+        &project.backend_log_path,
     );
     run_health_check(
         identity,
@@ -2627,6 +2682,8 @@ pub fn start(
     let sink: Arc<dyn EventSink> = Arc::new(PersistentEventSink::new(
         live, identity, operation, None, None,
     ));
+    let remote_log_sink: Arc<dyn RemoteLogSink> =
+        Arc::new(TauriRemoteLogSink::new(app.clone()));
     thread::spawn(move || {
         let _active_guard = ActiveRunGuard(thread_identity.run_id.clone());
         emit_status(
@@ -2673,6 +2730,7 @@ pub fn start(
                     upload_stop.clone(),
                     &ssh_sockets,
                     sink.clone(),
+                    Arc::clone(&remote_log_sink),
                 )
             }),
         };
@@ -2752,6 +2810,8 @@ pub fn upload_retry(
         Some(source_run_id),
         Some("upload".into()),
     ));
+    let remote_log_sink: Arc<dyn RemoteLogSink> =
+        Arc::new(TauriRemoteLogSink::new(app.clone()));
     thread::spawn(move || {
         let _active_guard = ActiveRunGuard(thread_identity.run_id.clone());
         emit_status(
@@ -2771,6 +2831,7 @@ pub fn upload_retry(
             upload_stop.clone(),
             &ssh_sockets,
             sink.clone(),
+            Arc::clone(&remote_log_sink),
         );
         let result =
             claim_pipeline_result(Ok(summary), &cancelled, &finished, &cancel_won, &claim_lock);
@@ -2834,6 +2895,8 @@ pub fn command_retry(
     let thread_identity = identity.clone();
     let thread_project = project.clone();
     let worker_ssh_sockets = ssh_sockets.clone();
+    let worker_remote_log_sink: Arc<dyn RemoteLogSink> =
+        Arc::new(TauriRemoteLogSink::new(app.clone()));
     let worker_cancelled = cancelled.clone();
     let worker_finished = finished.clone();
     let worker_cancel_won = cancel_won.clone();
@@ -2861,6 +2924,37 @@ pub fn command_retry(
                 &authorization.secret,
                 worker_ssh_sockets.as_ref(),
             );
+            if remote.is_ok()
+                && should_auto_follow(true, &thread_project.backend_log_path)
+            {
+                let connector = {
+                    let binding = authorization.binding.clone();
+                    let expected_fingerprint = authorization.expected_fingerprint.clone();
+                    let secret = authorization.secret.clone();
+                    let ssh_sockets = worker_ssh_sockets.clone();
+                    Arc::new(move || -> Result<Box<dyn RemoteFs>, String> {
+                        let remote = CommandRemoteFs::connect(
+                            &binding.endpoint,
+                            &binding.private_key_path,
+                            &expected_fingerprint,
+                            &secret,
+                            ssh_sockets.as_ref(),
+                        )
+                        .map_err(|error| error.message)?;
+                        Ok(Box::new(remote))
+                    }) as Arc<dyn Fn() -> Result<Box<dyn RemoteFs>, String> + Send + Sync>
+                };
+                attach_run_follow(
+                    &thread_identity.run_id,
+                    thread_identity.environment_id,
+                    thread_identity.project_id,
+                    thread_identity.environment,
+                    &thread_project.backend_log_path,
+                    connector,
+                    Arc::clone(&worker_remote_log_sink),
+                    super::release_package_remote::log_tail_backfill_lines(),
+                );
+            }
             let summary = match remote {
                 Ok(remote) => run_post_upload_commands(
                     &thread_identity,
@@ -3024,6 +3118,7 @@ pub fn on_app_exit() {
     for warning in super::release_package_log::seal_active_for_shutdown() {
         eprintln!("release package log shutdown flush failed: {warning}");
     }
+    shutdown_follow_sessions();
     super::release_package_remote::clear_temporary_stores();
     if let Some(retries) = RETRY_JOBS.get() {
         if let Ok(mut retries) = retries.lock() {
@@ -3239,6 +3334,16 @@ mod pipeline_tests {
     #[cfg(windows)]
     use std::fs;
     use std::sync::atomic::AtomicBool;
+
+    struct NoopRemoteLogSink;
+
+    impl RemoteLogSink for NoopRemoteLogSink {
+        fn remote_log(&self, _event: RemoteLogEvent) {}
+    }
+
+    fn noop_remote_log_sink() -> Arc<dyn RemoteLogSink> {
+        Arc::new(NoopRemoteLogSink)
+    }
 
     #[cfg(windows)]
     struct TestDir(PathBuf);
@@ -3803,6 +3908,7 @@ mod pipeline_tests {
             ssh_private_key_path: String::new(),
             frontend_remote_dir: String::new(),
             backend_remote_path: String::new(),
+            backend_log_path: String::new(),
             health_check_enabled: false,
             health_check_url: String::new(),
             health_check_max_retries: 6,
@@ -4450,6 +4556,7 @@ mod pipeline_tests {
             Arc::new(AtomicBool::new(false)),
             &Arc::new(SshSocketRegistry::new()),
             Arc::new(Sink),
+            noop_remote_log_sink(),
         );
 
         assert_eq!(result.status, "package_succeeded_upload_failed");
@@ -4950,6 +5057,7 @@ mod pipeline_tests {
             Arc::new(AtomicBool::new(false)),
             &Arc::new(SshSocketRegistry::new()),
             Arc::new(Sink),
+            noop_remote_log_sink(),
         );
 
         assert_eq!(result.status, "package_succeeded_upload_failed");
@@ -5095,6 +5203,7 @@ mod pipeline_tests {
             ssh_private_key_path: String::new(),
             frontend_remote_dir: String::new(),
             backend_remote_path: String::new(),
+            backend_log_path: String::new(),
             health_check_enabled: false,
             health_check_url: String::new(),
             health_check_max_retries: 6,
@@ -5343,6 +5452,7 @@ mod pipeline_tests {
             ssh_private_key_path: String::new(),
             frontend_remote_dir: String::new(),
             backend_remote_path: String::new(),
+            backend_log_path: String::new(),
             health_check_enabled: false,
             health_check_url: String::new(),
             health_check_max_retries: 6,
@@ -5417,6 +5527,7 @@ mod pipeline_tests {
             ssh_private_key_path: String::new(),
             frontend_remote_dir: String::new(),
             backend_remote_path: String::new(),
+            backend_log_path: String::new(),
             health_check_enabled: false,
             health_check_url: String::new(),
             health_check_max_retries: 6,

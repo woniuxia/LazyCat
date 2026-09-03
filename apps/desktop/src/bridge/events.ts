@@ -30,6 +30,7 @@ export const APP_EVENTS = {
   ACCESS_PATH_DIAGNOSIS_SNAPSHOT: "access-path-diagnosis://snapshot",
   RELEASE_PACKAGE_LOG: "release-package://log",
   RELEASE_PACKAGE_STATUS: "release-package://status",
+  RELEASE_PACKAGE_REMOTE_LOG: "release-package://remote-log",
   /** Rust -> 主窗口：密码库因空闲策略进入锁定状态 */
   VAULT_LOCKED: "vault://locked",
   /** Rust -> 主窗口：动作中心打开目标工具并请求确认 */

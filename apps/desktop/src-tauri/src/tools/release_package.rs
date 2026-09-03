@@ -7,9 +7,10 @@ use std::path::PathBuf;
 use std::process::Command;
 #[cfg(test)]
 use std::{
-    sync::Mutex,
     thread::{self, ThreadId},
 };
+
+use std::sync::{Arc, Mutex};
 
 use super::helpers::db_conn;
 use super::release_package_archive::{default_folder_name, validate_folder_name};
@@ -19,13 +20,16 @@ pub use super::release_package_model::{
 };
 #[cfg(test)]
 use super::release_package_remote::consume_probe;
-use super::release_package_remote::run_command_preflight;
 use super::release_package_remote::{
-    classify_trust, consume_probe_for_environment, discard_preflight, discard_probe,
-    issue_preflight, load_probe, probe_host, run_remote_preflight, store_probe,
-    validate_remote_dir, validate_remote_file, AuthSecret, HostTrust, PreflightBinding,
-    ProbeSnapshot, RemoteEndpoint, RemoteTarget,
+    classify_trust, consume_log_view_token, consume_probe_for_environment, discard_preflight,
+    discard_probe, issue_log_view_token, issue_preflight, load_probe, probe_host,
+    run_command_preflight, run_remote_preflight, store_probe, validate_remote_dir,
+    validate_remote_file, AuthSecret, CommandRemoteFs, ConsumedPreflight, HostTrust,
+    LogViewAuthorization, PreflightBinding, ProbeSnapshot, RemoteEndpoint, RemoteTarget,
+    SshSocketRegistry,
 };
+use super::release_package_log_follow::{RemoteLogSink, TauriRemoteLogSink};
+use super::release_package_deploy::RemoteFs;
 use super::usage::{
     self, UsageKey, ACTION_OPEN, DEFAULT_WINDOW_DAYS, RESOURCE_RELEASE_PACKAGE_PROJECT,
 };
@@ -66,6 +70,7 @@ CREATE TABLE IF NOT EXISTS release_package_environments (
     ssh_private_key_path TEXT NOT NULL DEFAULT '',
     frontend_remote_dir TEXT NOT NULL DEFAULT '',
     backend_remote_path TEXT NOT NULL DEFAULT '',
+    backend_log_path TEXT NOT NULL DEFAULT '',
     post_upload_command_timeout_seconds INTEGER NOT NULL DEFAULT 600 CHECK (post_upload_command_timeout_seconds BETWEEN 1 AND 86400),
     health_check_enabled INTEGER NOT NULL DEFAULT 0 CHECK (health_check_enabled IN (0, 1)),
     health_check_url TEXT NOT NULL DEFAULT '',
@@ -494,6 +499,11 @@ pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
         "backend_expected_branch",
         "TEXT NOT NULL DEFAULT 'master'",
     )?;
+    add_environment_column_if_missing(
+        &transaction,
+        "backend_log_path",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
     transaction
         .commit()
         .map_err(|error| format!("commit release package branch schema migration failed: {error}"))
@@ -538,6 +548,11 @@ const ACTIONS: &[&str] = &[
     "start",
     "upload_retry",
     "cancel",
+    "log_view_preflight",
+    "log_view_start",
+    "log_view_cancel",
+    "log_view_touch",
+    "log_view_buffer",
 ];
 
 fn require_package_type(
@@ -723,6 +738,7 @@ struct EnvironmentPayload {
     ssh_private_key_path: String,
     frontend_remote_dir: String,
     backend_remote_path: String,
+    backend_log_path: String,
     post_upload_command_timeout_seconds: u32,
     health_check_enabled: bool,
     health_check_url: String,
@@ -786,6 +802,38 @@ fn optional_bounded_u32(payload: &Value, key: &str, default: u32, max: u32) -> R
             .ok_or_else(|| format!("{key} must be between 0 and {max}")),
     }
 }
+
+/// 后端日志文件路径校验：空值表示未启用；非空必须是规范绝对 Linux 路径，
+/// 且拒绝常见 shell 元字符，配合远端命令封装的 POSIX 单引号转义防止路径逃逸命令模板。
+fn validate_backend_log_path(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(String::new());
+    }
+    if !value.starts_with('/') || value == "/" {
+        return Err("backendLogPath 必须是规范的绝对 Linux 路径且不能是根目录".into());
+    }
+    if value.contains('\0') {
+        return Err("backendLogPath 不能包含 NUL".into());
+    }
+    if value.ends_with('/') || value.contains("//") || value.contains('\\') {
+        return Err("backendLogPath 必须使用规范的 Linux 绝对路径".into());
+    }
+    if value
+        .split('/')
+        .any(|segment| segment == "." || segment == "..")
+    {
+        return Err("backendLogPath 不能包含 . 或 .. 片段".into());
+    }
+    const SHELL_METACHARACTERS: &str = ";&|<>`$(){}[]#?*~'\"\r\n";
+    if value
+        .chars()
+        .any(|character| SHELL_METACHARACTERS.contains(character))
+    {
+        return Err("backendLogPath 不能包含 shell 元字符".into());
+    }
+    Ok(value.to_string())
+}
 fn parse_targets(value: &Value) -> Result<Vec<ReleaseTarget>, String> {
     let values = value.as_array().ok_or("targets is required")?;
     if values.is_empty() {
@@ -824,6 +872,142 @@ enum ReleaseStartInput {
         preflight_token: String,
         overwrite_remote_targets: Vec<ReleaseTarget>,
     },
+}
+
+fn log_view_preflight_with_conn(conn: &Connection, payload: &Value) -> Result<Value, String> {
+    let environment_id = required_positive_id(payload, "environmentId")?;
+    let probe_token = payload["probeToken"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or("probeToken is required")?;
+    let project = load_environment(conn, environment_id)?;
+    require_package_type(
+        &project,
+        ReleasePackageType::ServerUpload,
+        "log_view_preflight",
+    )?;
+    if project.backend_log_path.trim().is_empty() {
+        return Err("当前环境未配置后端日志文件路径，无法查看远端日志".into());
+    }
+    let upload = upload_endpoint_with_conn(conn, &project)?;
+    let probe = load_probe(probe_token)?;
+    if probe.environment_id != environment_id {
+        return Err("SSH 探测令牌与当前环境不匹配".into());
+    }
+    if probe.endpoint != upload.endpoint {
+        return Err("SSH 探测令牌与当前项目服务器配置不匹配".into());
+    }
+    let known = known_host_with_conn(conn, &probe.endpoint)?
+        .ok_or_else(|| "请先确认并信任 SSH 主机指纹".to_string())?;
+    if known.0 != probe.key_type || known.1 != probe.fingerprint_sha256 {
+        return Err("SSH 主机指纹未受信任或已变化".into());
+    }
+    let secret = if project.ssh_auth_type == "password" {
+        if payload.get("password").is_some() || payload.get("privateKeyPassphrase").is_some() {
+            return Err("密码库认证不接受前端认证秘密".into());
+        }
+        let entry_id = project.vault_entry_id.ok_or("vault_entry_id_missing")?;
+        AuthSecret::Password(super::vault::resolve_server_credential(conn, entry_id)?.password)
+    } else {
+        parse_private_key_auth_secret(payload)?
+    };
+    run_command_preflight(
+        &probe.endpoint,
+        &project.ssh_private_key_path,
+        &known.1,
+        &secret,
+    )?;
+    let issued = issue_log_view_token(LogViewAuthorization {
+        environment_id,
+        project_id: project.project_id,
+        environment: project.environment,
+        endpoint: probe.endpoint,
+        private_key_path: project.ssh_private_key_path.clone(),
+        expected_fingerprint: known.1,
+        secret,
+        log_path: project.backend_log_path.clone(),
+    })?;
+    Ok(json!({
+        "authToken": issued.token,
+        "expiresAt": issued.expires_at.to_rfc3339(),
+    }))
+}
+
+fn log_view_start_with_app(
+    payload: &Value,
+    app: &tauri::AppHandle,
+) -> Result<Value, String> {
+    let environment_id = required_positive_id(payload, "environmentId")?;
+    let auth_token = payload["authToken"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or("authToken is required")?;
+    let authorization = consume_log_view_token(auth_token, environment_id)?;
+    let connector = {
+        let endpoint = authorization.endpoint.clone();
+        let private_key_path = authorization.private_key_path.clone();
+        let expected_fingerprint = authorization.expected_fingerprint.clone();
+        let secret = Mutex::new(authorization.secret.clone());
+        Arc::new(move || -> Result<Box<dyn RemoteFs>, String> {
+            let sockets = SshSocketRegistry::new();
+            let secret = secret
+                .lock()
+                .map_err(|_| "SSH 认证状态不可用".to_string())?;
+            let remote = CommandRemoteFs::connect(
+                &endpoint,
+                &private_key_path,
+                &expected_fingerprint,
+                &secret,
+                &sockets,
+            )
+            .map_err(|error| error.message)?;
+            Ok(Box::new(remote))
+        }) as Arc<dyn Fn() -> Result<Box<dyn RemoteFs>, String> + Send + Sync>
+    };
+    let sink: Arc<dyn RemoteLogSink> = Arc::new(TauriRemoteLogSink::new(app.clone()));
+    let session_id = super::release_package_log_follow::start_manual_session(
+        authorization.environment_id,
+        authorization.project_id,
+        authorization.environment,
+        &authorization.log_path,
+        connector,
+        sink,
+        super::release_package_remote::log_tail_backfill_lines(),
+    )?;
+    Ok(json!({ "sessionId": session_id }))
+}
+
+fn log_view_cancel(payload: &Value) -> Result<Value, String> {
+    let session_id = payload["sessionId"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or("sessionId is required")?;
+    super::release_package_log_follow::cancel_manual_session(session_id)?;
+    Ok(json!({ "ok": true }))
+}
+
+fn log_view_touch(payload: &Value) -> Result<Value, String> {
+    let session_id = payload["sessionId"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or("sessionId is required")?;
+    super::release_package_log_follow::touch_manual_session(session_id)?;
+    Ok(json!({ "ok": true }))
+}
+
+fn log_view_buffer(payload: &Value) -> Result<Value, String> {
+    let session_id = payload["sessionId"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or("sessionId is required")?;
+    let (lines, dropped, next_index) =
+        super::release_package_log_follow::buffer_snapshot(session_id);
+    Ok(json!({
+        "sessionId": session_id,
+        "lines": lines,
+        "dropped": dropped,
+        "nextIndex": next_index,
+    }))
 }
 
 fn parse_start_input(
@@ -944,6 +1128,7 @@ fn parse_environment_fields(payload: &Value) -> Result<EnvironmentPayload, Strin
         ssh_private_key_path: optional_string(payload, "sshPrivateKeyPath")?,
         frontend_remote_dir: optional_string(payload, "frontendRemoteDir")?,
         backend_remote_path: optional_string(payload, "backendRemotePath")?,
+        backend_log_path: optional_string(payload, "backendLogPath")?,
         health_check_enabled: optional_bool(payload, "healthCheckEnabled", false)?,
         health_check_url: optional_string(payload, "healthCheckUrl")?,
         health_check_max_retries: optional_bounded_u32(payload, "healthCheckMaxRetries", 6, 60)?,
@@ -1015,6 +1200,7 @@ fn validate_environment_payload(environment: &EnvironmentPayload) -> Result<(), 
     ) {
         return Err("frontendArtifactMode must be copy_directory or zip_directory".into());
     }
+    validate_backend_log_path(&environment.backend_log_path)?;
     Ok(())
 }
 
@@ -1073,6 +1259,7 @@ struct RawEnvironmentConfig {
     ssh_private_key_path: String,
     frontend_remote_dir: String,
     backend_remote_path: String,
+    backend_log_path: String,
     health_check_enabled: bool,
     health_check_url: String,
     health_check_max_retries: i64,
@@ -1110,12 +1297,13 @@ fn raw_environment_from_row(row: &Row<'_>) -> rusqlite::Result<RawEnvironmentCon
         ssh_private_key_path: row.get(24)?,
         frontend_remote_dir: row.get(25)?,
         backend_remote_path: row.get(26)?,
-        health_check_enabled: row.get(27)?,
-        health_check_url: row.get(28)?,
-        health_check_max_retries: row.get(29)?,
-        post_upload_command_timeout_seconds: row.get(30)?,
-        created_at: row.get(31)?,
-        updated_at: row.get(32)?,
+        backend_log_path: row.get(27)?,
+        health_check_enabled: row.get(28)?,
+        health_check_url: row.get(29)?,
+        health_check_max_retries: row.get(30)?,
+        post_upload_command_timeout_seconds: row.get(31)?,
+        created_at: row.get(32)?,
+        updated_at: row.get(33)?,
     })
 }
 
@@ -1144,6 +1332,7 @@ fn environment_payload_from_config(
         ssh_private_key_path: environment.ssh_private_key_path.clone(),
         frontend_remote_dir: environment.frontend_remote_dir.clone(),
         backend_remote_path: environment.backend_remote_path.clone(),
+        backend_log_path: environment.backend_log_path.clone(),
         health_check_enabled: environment.health_check_enabled,
         health_check_url: environment.health_check_url.clone(),
         health_check_max_retries: environment.health_check_max_retries,
@@ -1207,6 +1396,7 @@ fn environment_from_raw(
         ssh_private_key_path: raw.ssh_private_key_path,
         frontend_remote_dir: raw.frontend_remote_dir,
         backend_remote_path: raw.backend_remote_path,
+        backend_log_path: validate_backend_log_path(&raw.backend_log_path)?,
         health_check_enabled: raw.health_check_enabled,
         health_check_url: raw.health_check_url,
         health_check_max_retries,
@@ -1231,7 +1421,8 @@ const ENVIRONMENT_SELECT: &str = "SELECT environment.id, environment.project_id,
             environment.backend_artifact_path, environment.ssh_host, environment.ssh_port,
             environment.ssh_username, environment.ssh_auth_type, environment.vault_entry_id,
             environment.ssh_private_key_path, environment.frontend_remote_dir,
-            environment.backend_remote_path, environment.health_check_enabled,
+            environment.backend_remote_path, environment.backend_log_path,
+            environment.health_check_enabled,
             environment.health_check_url, environment.health_check_max_retries,
             environment.post_upload_command_timeout_seconds,
             environment.created_at, environment.updated_at
@@ -1489,12 +1680,13 @@ fn project_create_with_conn(conn: &Connection, payload: &Value) -> Result<Value,
                 backend_post_upload_command, backend_artifact_path,
                 ssh_host, ssh_port, ssh_username, ssh_auth_type, vault_entry_id,
                 ssh_private_key_path, frontend_remote_dir, backend_remote_path,
+                backend_log_path,
                 post_upload_command_timeout_seconds,
                 health_check_enabled, health_check_url, health_check_max_retries
              ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
                 ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21,
-                ?22, ?23, ?24, ?25, ?26, ?27
+                ?22, ?23, ?24, ?25, ?26, ?27, ?28
              )",
             params![
                 project_id,
@@ -1520,6 +1712,7 @@ fn project_create_with_conn(conn: &Connection, payload: &Value) -> Result<Value,
                 environment.ssh_private_key_path,
                 environment.frontend_remote_dir,
                 environment.backend_remote_path,
+                environment.backend_log_path,
                 environment.post_upload_command_timeout_seconds,
                 environment.health_check_enabled,
                 environment.health_check_url,
@@ -1607,11 +1800,12 @@ fn project_update_with_conn(conn: &Connection, payload: &Value) -> Result<Value,
                 backend_artifact_path=?13, ssh_host=?14, ssh_port=?15,
                 ssh_username=?16, ssh_auth_type=?17, vault_entry_id=?18,
                 ssh_private_key_path=?19, frontend_remote_dir=?20,
-                backend_remote_path=?21, health_check_enabled=?22,
-                health_check_url=?23, health_check_max_retries=?24,
-                post_upload_command_timeout_seconds=?25,
+                backend_remote_path=?21, backend_log_path=?22,
+                health_check_enabled=?23,
+                health_check_url=?24, health_check_max_retries=?25,
+                post_upload_command_timeout_seconds=?26,
                 updated_at=CURRENT_TIMESTAMP
-             WHERE id=?26",
+             WHERE id=?27",
             params![
                 environment.output_root,
                 environment.package_type.as_str(),
@@ -1634,6 +1828,7 @@ fn project_update_with_conn(conn: &Connection, payload: &Value) -> Result<Value,
                 environment.ssh_private_key_path,
                 environment.frontend_remote_dir,
                 environment.backend_remote_path,
+                environment.backend_log_path,
                 environment.health_check_enabled,
                 environment.health_check_url,
                 environment.health_check_max_retries,
@@ -2192,7 +2387,10 @@ pub fn execute(action: &str, payload: &Value) -> Result<Value, String> {
     if !ACTIONS.contains(&action) {
         return Err(format!("unsupported release_package action: {action}"));
     }
-    if matches!(action, "start" | "upload_retry" | "cancel") {
+    if matches!(
+        action,
+        "start" | "upload_retry" | "cancel" | "log_view_start"
+    ) {
         return Err("release_package action requires app context".into());
     }
     if action == "remote_discard" {
@@ -2243,6 +2441,10 @@ pub fn execute(action: &str, payload: &Value) -> Result<Value, String> {
         "remote_preflight" => remote_preflight_with_conn(&conn, payload),
         "command_retry_preflight" => command_retry_preflight_with_conn(&conn, payload),
         "command_retry_prepare" => command_retry_prepare_with_conn(&conn, payload),
+        "log_view_preflight" => log_view_preflight_with_conn(&conn, payload),
+        "log_view_cancel" => log_view_cancel(payload),
+        "log_view_touch" => log_view_touch(payload),
+        "log_view_buffer" => log_view_buffer(payload),
         _ => unreachable!(),
     }
 }
@@ -2388,6 +2590,7 @@ pub fn execute_with_app(
             let run_id = payload["runId"].as_str().ok_or("runId is required")?;
             super::release_package_runtime::cancel(run_id)
         }
+        "log_view_start" => log_view_start_with_app(payload, app),
         _ => execute(action, payload),
     }
 }
@@ -3109,6 +3312,7 @@ mod tests {
                     '' AS ssh_host, 22 AS ssh_port, '' AS ssh_username,
                     '' AS ssh_auth_type, NULL AS vault_entry_id, '' AS ssh_private_key_path,
                     '' AS frontend_remote_dir, '' AS backend_remote_path,
+                    '' AS backend_log_path,
                     0 AS health_check_enabled, '' AS health_check_url,
                     6 AS health_check_max_retries, 600 AS post_upload_command_timeout_seconds,
                     '' AS created_at, '' AS updated_at WHERE 0;
@@ -3117,11 +3321,11 @@ mod tests {
                  INSERT INTO release_package_environments
                  SELECT 1, 1, 'test', '', 'local_archive', 'master', '', '', '', '',
                     'copy_directory', 'master', '', '', '', '', '', 22, '', 'password', NULL,
-                    '', '', '', 0, '', 6, 600, 'created', 'updated';
+                    '', '', '', '', 0, '', 6, 600, 'created', 'updated';
                  INSERT INTO release_package_environments
                  SELECT 2, 1, 'production', '', 'local_archive', 'master', '', '', '', '',
                     'copy_directory', 'master', '', '', '', '', '', 22, '', 'password', NULL,
-                    '', '', '', 0, '', 6, 600, 'created', 'updated';",
+                    '', '', '', '', 0, '', 6, 600, 'created', 'updated';",
             )
             .unwrap();
             conn.execute(
@@ -4589,6 +4793,7 @@ mod tests {
             ssh_private_key_path: String::new(),
             frontend_remote_dir: String::new(),
             backend_remote_path: String::new(),
+            backend_log_path: String::new(),
             health_check_enabled: false,
             health_check_url: String::new(),
             health_check_max_retries: 6,
@@ -4735,6 +4940,7 @@ mod tests {
             ssh_private_key_path: String::new(),
             frontend_remote_dir: String::new(),
             backend_remote_path: String::new(),
+            backend_log_path: String::new(),
             health_check_enabled: false,
             health_check_url: String::new(),
             health_check_max_retries: 6,

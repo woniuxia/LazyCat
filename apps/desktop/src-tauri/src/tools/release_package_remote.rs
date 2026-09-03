@@ -136,6 +136,7 @@ pub struct PreflightBinding {
     pub backend_remote_path: String,
 }
 
+#[derive(Clone)]
 pub enum AuthSecret {
     Password(Zeroizing<String>),
     PrivateKeyPassphrase(Option<Zeroizing<String>>),
@@ -264,6 +265,78 @@ impl PreflightStore {
 
 static PROBES: OnceLock<Mutex<HashMap<String, ExpiringProbe>>> = OnceLock::new();
 static PREFLIGHTS: OnceLock<PreflightStore> = OnceLock::new();
+static LOG_VIEWS: OnceLock<Mutex<HashMap<String, ExpiringLogView>>> = OnceLock::new();
+
+/// 一次性远端日志查看授权：手动查看复用确认链后签发，短期有效、单次消费。
+#[derive(Clone)]
+pub struct LogViewAuthorization {
+    pub environment_id: i64,
+    pub project_id: i64,
+    pub environment: crate::tools::release_package_model::ReleasePackageEnvironmentKind,
+    pub endpoint: RemoteEndpoint,
+    pub private_key_path: String,
+    pub expected_fingerprint: String,
+    pub secret: AuthSecret,
+    pub log_path: String,
+}
+
+struct ExpiringLogView {
+    value: LogViewAuthorization,
+    expires_at: Instant,
+}
+
+const LOG_VIEW_TTL: Duration = Duration::from_secs(300);
+
+fn log_view_store() -> &'static Mutex<HashMap<String, ExpiringLogView>> {
+    LOG_VIEWS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub fn issue_log_view_token(
+    authorization: LogViewAuthorization,
+) -> Result<IssuedPreflight, String> {
+    let token = Uuid::new_v4().to_string();
+    let now = Instant::now();
+    let expires_at = Utc::now() + chrono::Duration::from_std(LOG_VIEW_TTL)
+        .map_err(|_| "远端日志查看令牌有效期无效".to_string())?;
+    let mut values = log_view_store()
+        .lock()
+        .map_err(|_| "远端日志查看令牌存储不可用".to_string())?;
+    values.retain(|_, value| value.expires_at > now);
+    values.insert(
+        token.clone(),
+        ExpiringLogView {
+            value: authorization,
+            expires_at: now + LOG_VIEW_TTL,
+        },
+    );
+    Ok(IssuedPreflight { token, expires_at })
+}
+
+pub fn consume_log_view_token(
+    token: &str,
+    environment_id: i64,
+) -> Result<LogViewAuthorization, String> {
+    let mut values = log_view_store()
+        .lock()
+        .map_err(|_| "远端日志查看令牌存储不可用".to_string())?;
+    let now = Instant::now();
+    let value = values
+        .remove(token)
+        .ok_or_else(|| "远端日志查看令牌无效或已使用".to_string())?;
+    if value.expires_at <= now {
+        return Err("远端日志查看令牌已过期".into());
+    }
+    if value.value.environment_id != environment_id {
+        return Err("远端日志查看令牌与环境不匹配".into());
+    }
+    Ok(value.value)
+}
+
+pub fn clear_log_view_tokens() {
+    if let Ok(mut values) = log_view_store().lock() {
+        values.clear();
+    }
+}
 
 fn preflight_store() -> &'static PreflightStore {
     PREFLIGHTS.get_or_init(|| PreflightStore::new(PREFLIGHT_TTL))
@@ -572,6 +645,16 @@ fn check_target(
 
 fn posix_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
+}
+
+/// 构造远端日志跟随命令：先回填最近 `lines` 行，再持续跟随文件。
+/// 路径经过 POSIX 单引号转义，配置层已拒绝 shell 元字符，双重防止路径逃逸命令模板。
+pub(crate) fn build_log_tail_command(path: &str, lines: u32) -> String {
+    format!("tail -n {lines} -F {}", posix_single_quote(path))
+}
+
+pub(crate) fn log_tail_backfill_lines() -> u32 {
+    500
 }
 
 fn remove_sftp_tree(sftp: &Sftp, path: &Path) -> Result<(), String> {
@@ -904,6 +987,16 @@ impl RemoteFs for CommandRemoteFs {
     ) -> Result<RemoteCommandResult, DeployError> {
         execute_timed_command(&self.session, command, cancelled, timeout, output)
     }
+
+    fn tail_log(
+        &mut self,
+        path: &str,
+        lines: u32,
+        cancelled: &AtomicBool,
+        output: &mut dyn FnMut(&str, String),
+    ) -> Result<RemoteCommandResult, DeployError> {
+        execute_log_tail(&self.session, path, lines, cancelled, output)
+    }
 }
 
 pub struct SftpRemoteFs {
@@ -1093,6 +1186,42 @@ fn execute_timed_command(
         }
     }
 }
+
+/// 远端日志跟随：`tail -n {lines} -F {path}` 先回填最近行再持续跟随。
+/// 读循环一直持续到取消信号或远端通道结束；取消时关闭通道终止远端跟随进程。
+fn execute_log_tail(
+    session: &Session,
+    path: &str,
+    lines: u32,
+    cancelled: &AtomicBool,
+    output: &mut dyn FnMut(&str, String),
+) -> Result<RemoteCommandResult, DeployError> {
+    if cancelled.load(Ordering::Acquire) {
+        return Err(DeployError::cancelled_command());
+    }
+    let command = build_log_tail_command(path, lines);
+    let mut channel = session
+        .channel_session()
+        .map_err(|error| DeployError::failed(format!("创建远端日志跟随通道失败：{error}")))?;
+    channel
+        .exec(&command)
+        .map_err(|error| DeployError::failed(format!("发送远端日志跟随命令失败：{error}")))?;
+    session.set_blocking(false);
+    let read_result = read_command_streams(&mut channel, cancelled, output);
+    session.set_blocking(true);
+    match read_result {
+        Ok(()) => {
+            let _ = channel.wait_close();
+            let exit_code = channel.exit_status().unwrap_or(0);
+            Ok(RemoteCommandResult { exit_code })
+        }
+        Err(error) => {
+            let _ = channel.close();
+            let _ = channel.wait_close();
+            Err(error)
+        }
+    }
+}
 impl RemoteFs for SftpRemoteFs {
     fn metadata(&self, path: &str) -> Result<Option<RemoteMetadata>, DeployError> {
         self.metadata_inner(path)
@@ -1241,6 +1370,16 @@ impl RemoteFs for SftpRemoteFs {
     ) -> Result<RemoteCommandResult, DeployError> {
         execute_timed_command(&self.session, command, cancelled, timeout, output)
     }
+
+    fn tail_log(
+        &mut self,
+        path: &str,
+        lines: u32,
+        cancelled: &AtomicBool,
+        output: &mut dyn FnMut(&str, String),
+    ) -> Result<RemoteCommandResult, DeployError> {
+        execute_log_tail(&self.session, path, lines, cancelled, output)
+    }
 }
 pub fn issue_preflight(
     binding: PreflightBinding,
@@ -1292,6 +1431,7 @@ pub fn clear_temporary_stores() {
     if let Some(preflights) = PREFLIGHTS.get() {
         preflights.clear();
     }
+    clear_log_view_tokens();
 }
 pub fn store_probe(snapshot: ProbeSnapshot) -> Result<String, String> {
     let token = Uuid::new_v4().to_string();

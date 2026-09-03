@@ -1,4 +1,4 @@
-﻿// 本文件被 src-tauri 契约对账测试解析。
+// 本文件被 src-tauri 契约对账测试解析。
 // CHANNEL_MAP 的键、domain 和 action 使用稳定字符串格式；对象可按格式化工具换行。
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -230,6 +230,26 @@ const CHANNEL_MAP: Record<string, { domain: string; action: string }> = {
     action: "command_retry_start",
   },
   "tool:release-package:cancel": { domain: "release_package", action: "cancel" },
+  "tool:release-package:log-view-preflight": {
+    domain: "release_package",
+    action: "log_view_preflight",
+  },
+  "tool:release-package:log-view-start": {
+    domain: "release_package",
+    action: "log_view_start",
+  },
+  "tool:release-package:log-view-cancel": {
+    domain: "release_package",
+    action: "log_view_cancel",
+  },
+  "tool:release-package:log-view-touch": {
+    domain: "release_package",
+    action: "log_view_touch",
+  },
+  "tool:release-package:log-view-buffer": {
+    domain: "release_package",
+    action: "log_view_buffer",
+  },
   "tool:action-center:definition-list": { domain: "action_center", action: "definition_list" },
   "tool:action-center:target-list": { domain: "action_center", action: "target_list" },
   "tool:action-center:binding-get": { domain: "action_center", action: "binding_get" },
