@@ -53,4 +53,38 @@ describe("JsonProcessPanel source structure", () => {
   it("documents the number precision boundary", () => {
     expect(source).toContain("Number.MAX_SAFE_INTEGER");
   });
+
+  it("upgrades input/output text areas to MonacoPane", () => {
+    expect(source).toContain('from "./MonacoPane.vue"');
+    expect(source).toContain('language="json"');
+    expect(source).toContain("read-only");
+    expect(source).toContain("inputEditorRef");
+    expect(source).toContain("outputEditorRef");
+  });
+
+  it("locates parse failures to the failing line and column", () => {
+    expect(source).toContain("parseJsonErrorLocation");
+    expect(source).toContain("jsonParseErrorPosition");
+    expect(source).toContain("focusLine(location.line, location.column)");
+    expect(source).toContain("void nextTick(() => inputEditorRef.value?.focusLine");
+  });
+
+  it("backfills output into input through the external-input path", () => {
+    expect(source).toMatch(/作为输入\s*<\/el-button/);
+    expect(source).toContain(':disabled="!output"');
+    expect(source).toContain('data-action="as-input"');
+    expect(source).toContain("applyExternalInput(output.value)");
+    expect(source).toContain('ElMessage.success("已回填到输入区")');
+  });
+
+  it("shows debounced input stats and immediate output stats", () => {
+    expect(source).toContain('from "../utils/jsonProcessStats"');
+    expect(source).toContain("jsonTextStats");
+    expect(source).toContain("statsTimer = setTimeout");
+    expect(source).toContain(", 300);");
+    expect(source).toContain("column-stats");
+    expect(source).toContain("inputStats");
+    expect(source).toContain("outputStats");
+    expect(source).toContain("outputStats.value = jsonTextStats(text);");
+  });
 });

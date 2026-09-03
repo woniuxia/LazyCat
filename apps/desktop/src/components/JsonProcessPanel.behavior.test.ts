@@ -1,0 +1,364 @@
+// @vitest-environment happy-dom
+import { createApp, defineComponent, h, nextTick, type App } from "vue";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { jsonParseErrorPosition } from "../utils/jsonProcess";
+import { parseJsonErrorLocation } from "../utils/jsonSchema";
+
+const harness = vi.hoisted(() => ({
+  success: vi.fn(),
+  warning: vi.fn(),
+  error: vi.fn(),
+  focusLineCalls: [] as Array<{ label: string; args: [number, number?] }>,
+  invoke: vi.fn(),
+  gate: vi.fn(),
+}));
+
+function defaultGate(text: string): { ok: boolean; value?: unknown; reason?: string } {
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch (error) {
+    return { ok: false, reason: `JSON 解析失败: ${(error as Error).message}` };
+  }
+}
+
+vi.mock("element-plus", () => ({
+  ElMessage: {
+    success: (...args: unknown[]) => harness.success(...args),
+    warning: (...args: unknown[]) => harness.warning(...args),
+    error: (...args: unknown[]) => harness.error(...args),
+  },
+}));
+
+vi.mock("../bridge/tauri", () => ({
+  invokeToolByChannel: (...args: unknown[]) => harness.invoke(...args),
+}));
+
+vi.mock("../utils/jsonProcessTree", () => ({
+  canEnterJsonTree: (text: string) => harness.gate(text),
+}));
+
+vi.mock("./MonacoPane.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    default: defineComponent({
+      name: "MonacoPane",
+      props: {
+        modelValue: { type: String, default: "" },
+        language: { type: String, default: "plaintext" },
+        readOnly: { type: Boolean, default: false },
+        ariaLabel: { type: String, default: "代码编辑器" },
+        wordWrap: { type: Boolean, default: false },
+      },
+      emits: ["update:modelValue"],
+      setup(props, { attrs, emit, expose }) {
+        expose({
+          focusLine(line: number, column = 1) {
+            harness.focusLineCalls.push({ label: props.ariaLabel, args: [line, column] });
+          },
+          focusText(): boolean {
+            return false;
+          },
+          focusEditor(): void {},
+        });
+        return () =>
+          h("textarea", {
+            ...attrs,
+            value: props.modelValue,
+            readOnly: props.readOnly,
+            "data-monaco": props.ariaLabel,
+            onInput: (event: Event) =>
+              emit("update:modelValue", (event.target as HTMLTextAreaElement).value),
+          });
+      },
+    }),
+  };
+});
+
+vi.mock("./common/JsonTreeViewer.vue", async () => {
+  const { defineComponent, h } = await import("vue");
+  return {
+    default: defineComponent({
+      name: "JsonTreeViewer",
+      props: ["value", "editable", "copyText", "defaultExpandDepth", "ariaLabel"],
+      setup(props) {
+        return () => h("div", { "data-tree": props.ariaLabel ?? "json-tree" });
+      },
+    }),
+  };
+});
+
+const SpaceStub = defineComponent({
+  setup(_, { slots }) {
+    return () => h("div", slots.default?.());
+  },
+});
+
+const ButtonStub = defineComponent({
+  inheritAttrs: false,
+  props: { disabled: { type: Boolean, default: false } },
+  emits: ["click"],
+  setup(props, { attrs, emit, slots }) {
+    return () =>
+      h(
+        "button",
+        { ...attrs, disabled: props.disabled, onClick: () => emit("click") },
+        slots.default?.(),
+      );
+  },
+});
+
+const DividerStub = defineComponent({
+  setup() {
+    return () => h("span");
+  },
+});
+
+const SegmentedStub = defineComponent({
+  inheritAttrs: false,
+  props: {
+    modelValue: { type: String, default: "" },
+    options: { type: Array, default: () => [] },
+  },
+  emits: ["update:modelValue"],
+  setup(props, { attrs, emit }) {
+    return () =>
+      h(
+        "div",
+        { ...attrs },
+        (props.options as Array<{ label: string; value: string }>).map((option) =>
+          h(
+            "button",
+            {
+              "data-segmented": option.value,
+              onClick: () => emit("update:modelValue", option.value),
+            },
+            option.label,
+          ),
+        ),
+      );
+  },
+});
+
+let Panel: typeof import("./JsonProcessPanel.vue").default;
+const mountedApps: Array<{ app: App }> = [];
+let clipboardWrite: ReturnType<typeof vi.fn>;
+
+function mountPanel(): HTMLElement {
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  const app = createApp(Panel);
+  app.component("ElSpace", SpaceStub);
+  app.component("ElButton", ButtonStub);
+  app.component("ElDivider", DividerStub);
+  app.component("ElSegmented", SegmentedStub);
+  app.mount(root);
+  mountedApps.push({ app });
+  return root;
+}
+
+async function settle() {
+  await nextTick();
+  await Promise.resolve();
+  await nextTick();
+}
+
+function inputTextarea(root: HTMLElement): HTMLTextAreaElement | null {
+  return root.querySelector<HTMLTextAreaElement>('textarea[data-monaco="输入 JSON / XML / YAML"]');
+}
+
+function outputTextarea(root: HTMLElement): HTMLTextAreaElement | null {
+  return root.querySelector<HTMLTextAreaElement>('textarea[data-monaco="处理结果"]');
+}
+
+function button(root: HTMLElement, action: string): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
+}
+
+function segmentedButton(root: HTMLElement, value: string): HTMLButtonElement | null {
+  return root.querySelector<HTMLButtonElement>(`[data-segmented="${value}"]`);
+}
+
+async function setInput(root: HTMLElement, value: string) {
+  const input = inputTextarea(root);
+  if (!input) throw new Error("输入区 Monaco textarea 不存在");
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  await nextTick();
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  harness.success.mockReset();
+  harness.warning.mockReset();
+  harness.error.mockReset();
+  harness.focusLineCalls.length = 0;
+  harness.invoke.mockReset();
+  harness.gate.mockImplementation(defaultGate);
+  clipboardWrite = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: clipboardWrite },
+  });
+  vi.resetModules();
+  Panel = (await import("./JsonProcessPanel.vue")).default;
+});
+
+afterEach(() => {
+  for (const { app } of mountedApps.splice(0)) app.unmount();
+  document.body.innerHTML = "";
+  vi.useRealTimers();
+  vi.resetModules();
+});
+
+describe("JsonProcessPanel 作为输入回填", () => {
+  it("supports the format → backfill → sort → backfill → minify chain", async () => {
+    const root = mountPanel();
+    expect(button(root, "as-input")!.disabled).toBe(true);
+
+    await setInput(root, '{"b":2,"a":1}');
+    button(root, "format-json")!.click();
+    await settle();
+    expect(outputTextarea(root)!.value).toBe('{\n  "b": 2,\n  "a": 1\n}');
+    expect(button(root, "as-input")!.disabled).toBe(false);
+
+    button(root, "as-input")!.click();
+    await settle();
+    expect(inputTextarea(root)!.value).toBe('{\n  "b": 2,\n  "a": 1\n}');
+    expect(harness.success).toHaveBeenLastCalledWith("已回填到输入区");
+
+    button(root, "sort-fields")!.click();
+    await settle();
+    expect(outputTextarea(root)!.value).toBe('{\n  "a": 1,\n  "b": 2\n}');
+
+    button(root, "as-input")!.click();
+    await settle();
+    button(root, "minify-json")!.click();
+    await settle();
+    expect(outputTextarea(root)!.value).toBe('{"a":1,"b":2}');
+
+    button(root, "as-input")!.click();
+    await settle();
+    expect(inputTextarea(root)!.value).toBe('{"a":1,"b":2}');
+  });
+
+  it("keeps tree mode on a valid backfill and falls back to text when the gate rejects", async () => {
+    const root = mountPanel();
+    await setInput(root, '{"b":2,"a":1}');
+    button(root, "format-json")!.click();
+    await settle();
+    expect(outputTextarea(root)!.value).toBe('{\n  "b": 2,\n  "a": 1\n}');
+
+    segmentedButton(root, "tree")!.click();
+    await settle();
+    expect(inputTextarea(root)).toBeNull();
+    expect(harness.warning).not.toHaveBeenCalled();
+
+    button(root, "as-input")!.click();
+    await settle();
+    expect(inputTextarea(root)).toBeNull();
+    expect(harness.warning).not.toHaveBeenCalled();
+    expect(harness.success).toHaveBeenCalledWith("已回填到输入区");
+
+    // 制造输入(格式化结果)与输出(排序结果)不同的局面后重回树形
+    button(root, "sort-fields")!.click();
+    await settle();
+    expect(outputTextarea(root)!.value).toBe('{\n  "a": 1,\n  "b": 2\n}');
+    segmentedButton(root, "tree")!.click();
+    await settle();
+    expect(inputTextarea(root)).toBeNull();
+
+    harness.gate.mockImplementation(() => ({ ok: false, reason: "gate 拒绝" }));
+    button(root, "as-input")!.click();
+    await settle();
+    expect(inputTextarea(root)).not.toBeNull();
+    expect(inputTextarea(root)!.value).toBe('{\n  "a": 1,\n  "b": 2\n}');
+    expect(harness.warning).toHaveBeenCalledWith("已切回文本模式:gate 拒绝");
+  });
+
+  it("routes IPC results to the output and keeps copy working", async () => {
+    const root = mountPanel();
+    await setInput(root, '{"name":"lazycat"}');
+    harness.invoke.mockResolvedValue("<note>ok</note>");
+    button(root, "convert-json-to-xml")!.click();
+    await settle();
+
+    expect(harness.invoke).toHaveBeenCalledWith("tool:convert:json-to-xml", {
+      input: '{"name":"lazycat"}',
+    });
+    expect(outputTextarea(root)!.value).toBe("<note>ok</note>");
+
+    button(root, "copy-output")!.click();
+    await settle();
+    expect(clipboardWrite).toHaveBeenCalledWith("<note>ok</note>");
+    expect(harness.success).toHaveBeenLastCalledWith("已复制");
+  });
+});
+
+describe("JsonProcessPanel 解析失败定位", () => {
+  it("focuses the input editor at the error line and column", async () => {
+    const root = mountPanel();
+    // 该输入的错误消息在旧 V8(带 position)与新 V8(带 line/column)下均可定位
+    const text = '{"a":1} trailing';
+    await setInput(root, text);
+    button(root, "format-json")!.click();
+    await settle();
+
+    expect(harness.error).toHaveBeenCalledWith(expect.stringContaining("JSON 解析失败"));
+    expect(harness.focusLineCalls).toHaveLength(1);
+    const call = harness.focusLineCalls[0];
+    expect(call.label).toBe("输入 JSON / XML / YAML");
+
+    // 与组件同一条推导链:消息自带行列优先,否则按 position 换算
+    const message = String(harness.error.mock.calls[0][0]).replace("JSON 解析失败: ", "");
+    const expected = parseJsonErrorLocation(message) ?? jsonParseErrorPosition(text, message);
+    expect(expected).not.toBeNull();
+    expect(call.args).toEqual([expected!.line, expected!.column]);
+  });
+});
+
+describe("JsonProcessPanel 体量统计", () => {
+  it("debounces input stats and shows node count only on parse success", async () => {
+    const root = mountPanel();
+    expect(root.querySelector(".editor-column .column-stats")).toBeNull();
+
+    await setInput(root, '{"b":2,"a":1}');
+    expect(root.querySelector(".editor-column .column-stats")).toBeNull();
+    await vi.advanceTimersByTimeAsync(299);
+    await settle();
+    expect(root.querySelector(".editor-column .column-stats")).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+
+    const inputStats = root.querySelector<HTMLElement>(".editor-column .column-stats");
+    expect(inputStats?.textContent).toContain("1 行");
+    expect(inputStats?.textContent).toContain("13 B");
+    expect(inputStats?.textContent).toContain("2 节点");
+
+    await setInput(root, "{invalid");
+    await vi.advanceTimersByTimeAsync(300);
+    await settle();
+    const failedStats = root.querySelector<HTMLElement>(".editor-column .column-stats");
+    expect(failedStats?.textContent).toContain("1 行");
+    expect(failedStats?.textContent).toContain("8 B");
+    expect(failedStats?.textContent).not.toContain("节点");
+
+    await setInput(root, "");
+    await settle();
+    expect(root.querySelector(".editor-column .column-stats")).toBeNull();
+  });
+
+  it("updates output stats immediately after a transformation", async () => {
+    const root = mountPanel();
+    await setInput(root, '{"a":1}');
+    await vi.advanceTimersByTimeAsync(300);
+    await settle();
+
+    button(root, "format-json")!.click();
+    await settle();
+
+    const outputStats = root.querySelector<HTMLElement>(".output-wrap .column-stats");
+    expect(outputStats?.textContent).toContain("3 行");
+    expect(outputStats?.textContent).toContain("12 B");
+    expect(outputStats?.textContent).toContain("1 节点");
+  });
+});

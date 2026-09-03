@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { stringifyJsonWithSortedKeys } from "./jsonProcess";
+import { jsonParseErrorPosition, stringifyJsonWithSortedKeys } from "./jsonProcess";
 
 describe("stringifyJsonWithSortedKeys", () => {
   it("sorts object fields recursively", () => {
@@ -40,5 +40,41 @@ describe("stringifyJsonWithSortedKeys", () => {
     expect(stringifyJsonWithSortedKeys(null)).toBe("null");
     expect(stringifyJsonWithSortedKeys("text")).toBe('"text"');
     expect(stringifyJsonWithSortedKeys(42)).toBe("42");
+  });
+});
+
+describe("jsonParseErrorPosition", () => {
+  it("converts a position error on the first line", () => {
+    expect(jsonParseErrorPosition('{"a":}', "Unexpected token } in JSON at position 5")).toEqual({
+      line: 1,
+      column: 6,
+    });
+  });
+
+  it("converts a position error on later lines", () => {
+    const text = '{\n  "a": 1,\n  "b": }';
+    expect(jsonParseErrorPosition(text, "Unexpected token } in JSON at position 19")).toEqual({
+      line: 3,
+      column: 8,
+    });
+  });
+
+  it("clamps out-of-range positions to the end of the text", () => {
+    expect(jsonParseErrorPosition('{"a"', "Unexpected token x in JSON at position 999")).toEqual({
+      line: 1,
+      column: 5,
+    });
+  });
+
+  it("returns null for messages without a position", () => {
+    expect(jsonParseErrorPosition('{"a":}', "Unexpected end of JSON input")).toBeNull();
+    expect(jsonParseErrorPosition('{"a":}', "expected value at line 3 column 2")).toBeNull();
+  });
+
+  it("handles positions pointing at a trailing newline", () => {
+    expect(jsonParseErrorPosition("a\n", "Unexpected token x in JSON at position 2")).toEqual({
+      line: 2,
+      column: 1,
+    });
   });
 });
