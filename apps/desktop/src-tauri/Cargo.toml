@@ -19,20 +19,20 @@ tauri-plugin-autostart = "2.5.1"
 tauri-plugin-notification = "2.4.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-base64 = "0.22"
+base64 = "0.23"
 urlencoding = "2"
-md5 = "0.7"
+md5 = "0.8"
 uuid = { version = "1", features = ["v4"] }
 rand = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
-cron = "0.12"
+cron = "0.17"
 regex = "1"
 csv = "1"
 calamine = "0.36.1"
 serde_norway = "0.9.42"
-toml = "0.8"
-quick-xml = { version = "0.41.0", features = ["serialize"] }
+toml = "1"
+quick-xml = { version = "0.42", features = ["serialize"] }
 zip = { version = "8.6.0", default-features = false, features = ["deflate"] }
 flate2 = "1"
 tar = "0.4"
@@ -45,7 +45,7 @@ blake3 = "1.5"
 walkdir = "2.5"
 openssl = { version = "0.10", features = ["vendored"] }
 ssh2 = { version = "0.9", features = ["vendored-openssl"] }
-ureq = { version = "2", features = ["tls"] }
+ureq = "3"
 tauri-plugin-dialog = "2.7.3"
 encoding_rs = "0.8"
 hex = "0.4"
@@ -59,16 +59,16 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7", features = ["rt"] }
-jsonschema = { version = "0.18", default-features = false }
-roxmltree = "0.20"
-bcrypt = "0.15"
+jsonschema = { version = "0.53", default-features = false }
+roxmltree = "0.21"
+bcrypt = "0.19"
 lopdf = { version = "0.44.0", default-features = false }
 open = "5"
 url = "2"
 zeroize = "1"
 lnk = "0.5"
 local-ip-address = "0.6"
-pinyin = "0.10"
+pinyin = "0.11"
 [target.'cfg(windows)'.dependencies]
 tauri-plugin-single-instance = "2.4.4"
 windows-sys = { version = "0.59", features = [
@@ -85,7 +85,7 @@ windows-sys = { version = "0.59", features = [
   "Win32_System_Memory",
   "Win32_UI_Shell",
 ] }
-windows-icons = "0.3"
+windows-icons = "0.4"
 winping = "0.10"
 windows = { version = "0.61", features = [
   "Win32_System_Com",
@@ -103,7 +103,7 @@ windows = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
-tungstenite = "0.27"
+tungstenite = "0.30"
 
 [patch.crates-io]
 # Keep auto-launch 0.5.0 behavior while aligning its non-Windows dirs dependency.

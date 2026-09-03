@@ -720,12 +720,14 @@ fn word_xml_priority(name: &str) -> u8 {
 }
 
 fn parse_word_xml(bytes: &[u8], entry_name: &str) -> Result<Vec<Paragraph>, String> {
-    let mut reader = Reader::from_reader(bytes);
-    let mut buffer = Vec::new();
+    // quick-xml 0.42 起事件 API 基于 &str；先用 UTF-8 校验统一编码错误口径。
+    let xml = std::str::from_utf8(bytes)
+        .map_err(|error| format!("检查 DOCX 模板失败：Word XML 无效：{entry_name}：{error}"))?;
+    let mut reader = Reader::from_str(xml);
     loop {
-        match reader.read_event_into(&mut buffer) {
+        match reader.read_event() {
             Ok(quick_xml::events::Event::Eof) => break,
-            Ok(_) => buffer.clear(),
+            Ok(_) => {}
             Err(error) => {
                 return Err(format!(
                     "检查 DOCX 模板失败：Word XML 无效：{entry_name}：{error}"

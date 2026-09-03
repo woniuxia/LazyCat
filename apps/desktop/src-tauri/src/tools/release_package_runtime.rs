@@ -1627,15 +1627,16 @@ fn wait_for_health_check_retry(cancelled: &AtomicBool) -> bool {
 }
 
 fn probe_health_check(url: &str) -> Result<u16, String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(5))
-        .timeout_read(Duration::from_secs(5))
-        .timeout_write(Duration::from_secs(5))
-        .build();
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .timeout_send_request(Some(Duration::from_secs(5)))
+        .timeout_recv_response(Some(Duration::from_secs(5)))
+        .build()
+        .into();
     match agent.get(url).call() {
-        Ok(response) => Ok(response.status()),
-        Err(ureq::Error::Status(status, _)) => Ok(status),
-        Err(ureq::Error::Transport(error)) => Err(error.to_string()),
+        Ok(response) => Ok(response.status().as_u16()),
+        Err(ureq::Error::StatusCode(status)) => Ok(status),
+        Err(error) => Err(error.to_string()),
     }
 }
 

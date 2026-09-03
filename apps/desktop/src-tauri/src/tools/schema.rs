@@ -1,4 +1,3 @@
-use jsonschema::JSONSchema;
 use serde_json::{json, Map, Number, Value};
 use std::collections::HashSet;
 
@@ -45,22 +44,23 @@ fn validate(payload: &Value) -> Result<Value, String> {
     let schema = parse_json_input(schema_str, "Schema")?;
     let document = parse_json_input(document_str, "待校验内容")?;
     let compiled =
-        JSONSchema::compile(&schema).map_err(|error| format!("Schema 编译失败：{error}"))?;
+        jsonschema::validator_for(&schema).map_err(|error| format!("Schema 编译失败：{error}"))?;
 
-    let result = match compiled.validate(&document) {
-        Ok(_) => Ok(json!({ "valid": true, "errors": [] })),
-        Err(errors) => {
-            let list = errors
-                .map(|error| {
-                    json!({
-                        "instancePath": error.instance_path.to_string(),
-                        "schemaPath": error.schema_path.to_string(),
-                        "message": error.to_string(),
-                    })
+    let errors: Vec<_> = compiled.iter_errors(&document).collect();
+    let result = if errors.is_empty() {
+        Ok(json!({ "valid": true, "errors": [] }))
+    } else {
+        let list = errors
+            .into_iter()
+            .map(|error| {
+                json!({
+                    "instancePath": error.instance_path().to_string(),
+                    "schemaPath": error.schema_path().to_string(),
+                    "message": error.to_string(),
                 })
-                .collect::<Vec<_>>();
-            Ok(json!({ "valid": false, "errors": list }))
-        }
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({ "valid": false, "errors": list }))
     };
     result
 }
@@ -75,11 +75,12 @@ fn generate_example(payload: &Value) -> Result<Value, String> {
     let mut context = ExampleContext::new(&schema, branch_index);
     let example = context.generate(&schema, "#", 0);
 
-    match JSONSchema::compile(&schema) {
+    match jsonschema::validator_for(&schema) {
         Ok(compiled) => {
-            if let Err(errors) = compiled.validate(&example) {
+            let errors: Vec<_> = compiled.iter_errors(&example).take(3).collect();
+            if !errors.is_empty() {
                 let details = errors
-                    .take(3)
+                    .iter()
                     .map(|error| error.to_string())
                     .collect::<Vec<_>>()
                     .join("；");
@@ -433,19 +434,13 @@ mod tests {
 
     #[test]
     fn validate_should_report_external_ref_without_resolver() {
+        // jsonschema 0.53 起外部引用解析失败提前到 Schema 编译期：
+        // 未启用 resolve-http 时 validator_for 直接返回 Err，而非产生校验错误。
         let schema = r#"{"$ref":"https://example.invalid/schema.json"}"#;
-        let out = execute("validate", &json!({ "schema": schema, "document": "{}" }))
-            .expect("external ref should return a validation result");
+        let error = execute("validate", &json!({ "schema": schema, "document": "{}" }))
+            .expect_err("external ref should fail schema compilation without a resolver");
 
-        assert_eq!(out["valid"], false);
-        assert!(out["errors"]
-            .as_array()
-            .expect("errors")
-            .iter()
-            .any(|error| error["message"]
-                .as_str()
-                .unwrap_or_default()
-                .contains("`resolve-http` feature or a custom resolver is required")));
+        assert!(error.contains("`resolve-http` feature or a custom resolver is required"));
     }
 
     #[test]

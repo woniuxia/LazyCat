@@ -1335,18 +1335,19 @@ pub fn execute(action: &str, payload: &Value) -> Result<Value, String> {
             let url = payload["url"].as_str().unwrap_or("http://127.0.0.1");
             let timeout_ms = payload["timeoutMs"].as_u64().unwrap_or(5000);
             let started = Instant::now();
-            let agent = ureq::AgentBuilder::new()
-                .timeout(Duration::from_millis(timeout_ms))
-                .build();
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_millis(timeout_ms)))
+                .build()
+                .into();
             match agent.head(url).call() {
                 Ok(resp) => Ok(json!({
                     "url": url,
                     "reachable": true,
-                    "statusCode": resp.status(),
+                    "statusCode": resp.status().as_u16(),
                     "latencyMs": started.elapsed().as_millis(),
                     "error": null
                 })),
-                Err(ureq::Error::Status(code, _resp)) => Ok(json!({
+                Err(ureq::Error::StatusCode(code)) => Ok(json!({
                     "url": url,
                     "reachable": true,
                     "statusCode": code,

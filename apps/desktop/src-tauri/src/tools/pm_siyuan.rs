@@ -209,30 +209,31 @@ pub(super) fn post_siyuan_json(
     timeout_ms: u64,
 ) -> Result<Value, String> {
     let url = format!("{}{}", config.base_url, endpoint);
-    let agent = ureq::AgentBuilder::new()
-        .timeout(Duration::from_millis(timeout_ms))
-        .build();
+    // ureq 3 关闭“非 2xx 即 Err”的行为，统一拿到 Response 后按状态码分流，
+    // 以保持 4xx/5xx 时仍可从响应体提取 msg（等价于 ureq 2 的 Error::Status(status, response)）。
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_millis(timeout_ms)))
+        .http_status_as_error(false)
+        .build()
+        .into();
     let body_text = body.to_string();
 
-    match agent
+    let mut response = match agent
         .post(&url)
-        .set("Authorization", &format!("Token {}", config.token))
-        .set("Content-Type", "application/json")
-        .send_string(&body_text)
+        .header("Authorization", &format!("Token {}", config.token))
+        .header("Content-Type", "application/json")
+        .send(body_text.as_bytes())
     {
-        Ok(response) => {
-            let text = response
-                .into_string()
-                .map_err(|_| "读取思源响应失败".to_string())?;
-            parse_siyuan_envelope(&text)
-        }
-        Err(ureq::Error::Status(status, response)) => {
-            let body = response.into_string().ok();
-            Err(map_siyuan_http_error(status, body))
-        }
-        Err(ureq::Error::Transport(_)) => {
-            Err("无法连接到思源服务，请检查地址和本地服务状态".into())
-        }
+        Ok(response) => response,
+        Err(_) => return Err("无法连接到思源服务，请检查地址和本地服务状态".into()),
+    };
+    let status = response.status().as_u16();
+    let text = response.body_mut().read_to_string();
+    if (200..300).contains(&status) {
+        let text = text.map_err(|_| "读取思源响应失败".to_string())?;
+        parse_siyuan_envelope(&text)
+    } else {
+        Err(map_siyuan_http_error(status, text.ok()))
     }
 }
 
