@@ -920,16 +920,22 @@
           <strong>
             {{ environmentDraft.packageType === "server_upload" ? "正在准备上传" : "正在准备归档" }}
           </strong>
-          <p>
-            {{
-              environmentDraft.packageType === "server_upload"
-                ? "正在读取上线包配置并检测远程目标，请稍候..."
-                : "正在读取上线包配置，请稍候..."
-            }}
-          </p>
+          <p>正在读取上线包配置，请稍候...</p>
         </div>
       </div>
       <template v-else>
+        <div
+          v-if="isUploadStart && uploadPreflight.checking.value"
+          class="release-package-preflight-loading"
+          role="status"
+          aria-live="polite"
+        >
+          <span class="release-package-prepare-loading__spinner" aria-hidden="true"></span>
+          <div>
+            <strong>{{ preflightStageText[uploadPreflight.stage.value ?? "check"].title }}…</strong>
+            <p>{{ preflightStageText[uploadPreflight.stage.value ?? "check"].description }}</p>
+          </div>
+        </div>
         <el-form label-position="top">
         <el-form-item v-if="isLocalArchiveStart" label="归档目录名" required>
           <el-input
@@ -1238,7 +1244,10 @@ import { invokeToolByChannel } from "../bridge/tauri";
 import { useActionDispatchIntent } from "../composables/useActionDispatchIntent";
 import { useReleasePackageRuntime } from "../composables/useReleasePackageRuntime";
 import { useReleasePackageCommandRetry } from "../composables/useReleasePackageCommandRetry";
-import { useReleasePackageUploadPreflight } from "../composables/useReleasePackageUploadPreflight";
+import {
+  useReleasePackageUploadPreflight,
+  type ReleasePackagePreflightStage,
+} from "../composables/useReleasePackageUploadPreflight";
 import { useVaultInlineUnlock } from "../composables/useVaultInlineUnlock";
 import VaultInlineUnlock from "./VaultInlineUnlock.vue";
 import type { ActionDispatchRequest } from "../types";
@@ -1366,6 +1375,23 @@ const runtime = useReleasePackageRuntime();
 const uploadPreflight = useReleasePackageUploadPreflight();
 const commandRetry = useReleasePackageCommandRetry();
 const vaultInlineUnlock = useVaultInlineUnlock();
+const preflightStageText: Record<
+  ReleasePackagePreflightStage,
+  { title: string; description: string }
+> = {
+  probe: {
+    title: "正在检测服务器主机指纹",
+    description: "正在连接服务器并读取主机密钥指纹，请稍候…",
+  },
+  trust: {
+    title: "正在更新主机信任",
+    description: "正在更新已信任的主机指纹，请稍候…",
+  },
+  check: {
+    title: "正在检查远程目标",
+    description: "正在连接服务器并确认远程目标是否存在，请稍候…",
+  },
+};
 const { watchPendingIntent } = useActionDispatchIntent();
 const statusTagTypes: Record<
   ReleasePackageRunStatus,
@@ -3658,6 +3684,27 @@ onBeforeUnmount(() => {
 }
 .release-package-prepare-loading p {
   margin: 6px 0 0;
+  color: #909399;
+  font-size: 12px;
+}
+.release-package-preflight-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid #e4e7ed;
+  border-radius: 6px;
+  background: #f5f7fa;
+  color: #606266;
+}
+.release-package-preflight-loading strong {
+  display: block;
+  color: #303133;
+  font-size: 13px;
+}
+.release-package-preflight-loading p {
+  margin: 4px 0 0;
   color: #909399;
   font-size: 12px;
 }

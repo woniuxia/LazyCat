@@ -72,6 +72,66 @@ describe("useReleasePackageUploadPreflight", () => {
 
     await preflight.reset();
     expect(invokeMock).toHaveBeenCalledTimes(4);
+    expect(preflight.stage.value).toBeNull();
+  });
+
+  it("exposes the active stage while each remote step is pending and clears it afterwards", async () => {
+    let resolveProbe!: (value: unknown) => void;
+    let resolveTrust!: (value: unknown) => void;
+    let resolveCheck!: (value: unknown) => void;
+    invokeMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveProbe = resolve; }),
+      )
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveTrust = resolve; }),
+      )
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { resolveCheck = resolve; }),
+      )
+      .mockResolvedValueOnce({ ok: true });
+    const preflight = useReleasePackageUploadPreflight();
+
+    const probePending = preflight.probe(7);
+    await vi.waitFor(() => {
+      expect(preflight.checking.value).toBe(true);
+      expect(preflight.stage.value).toBe("probe");
+    });
+    resolveProbe({
+      probeToken: "probe-1",
+      host: "server.example",
+      port: 22,
+      keyType: "ed25519",
+      fingerprintSha256: "SHA256:key",
+      trust: "trusted",
+    });
+    await probePending;
+    expect(preflight.stage.value).toBeNull();
+
+    const trustPending = preflight.trustHost(7, true);
+    await vi.waitFor(() => expect(preflight.stage.value).toBe("trust"));
+    resolveTrust({
+      probeToken: "probe-2",
+      host: "server.example",
+      port: 22,
+      keyType: "ed25519",
+      fingerprintSha256: "SHA256:key",
+      trust: "trusted",
+    });
+    await trustPending;
+
+    const checkPending = preflight.check({ environmentId: 7, targets: ["frontend"] });
+    await vi.waitFor(() => {
+      expect(preflight.checking.value).toBe(true);
+      expect(preflight.stage.value).toBe("check");
+    });
+    resolveCheck({ preflightToken: "preflight-1", expiresAt: "later", targets: [] });
+    await checkPending;
+    expect(preflight.checking.value).toBe(false);
+    expect(preflight.stage.value).toBeNull();
+
+    await preflight.reset();
+    expect(preflight.stage.value).toBeNull();
   });
 
   it("clears an accepted token when a later check fails", async () => {

@@ -967,6 +967,116 @@ describe("ReleasePackagePanel", () => {
     runtime.reset();
   });
 
+  it("shows remote preflight progress in the confirmation dialog while targets are checked", async () => {
+    panelHarness.invoke.mockReset();
+    const uploadProject: ReleasePackageProject = {
+      ...mountedProject,
+      environments: [
+        {
+          ...mountedProject.environments[0],
+          packageType: "server_upload",
+          sshAuthType: "password",
+          vaultEntryId: 11,
+          frontendRemoteDir: "/srv/portal/web",
+          backendRemotePath: "/srv/portal/portal.jar",
+        },
+        mountedProject.environments[1],
+      ],
+    };
+    let resolvePreflight!: (value: unknown) => void;
+    panelHarness.invoke.mockImplementation(
+      async (channel: string, payload: Record<string, unknown>) => {
+        if (channel === "tool:release-package:project-list") return { projects: [uploadProject] };
+        if (channel === "tool:vault:meta-list") {
+          return [
+            {
+              id: 11,
+              category: "server",
+              title: "生产服务器",
+              plainFields: { address: "deploy.internal", port: 22, account: "deploy" },
+            },
+          ];
+        }
+        if (channel === "tool:release-package:prepare") return { packageType: "server_upload" };
+        if (channel === "tool:release-package:remote-probe") {
+          return {
+            probeToken: "probe-1",
+            host: "deploy.internal",
+            port: 22,
+            keyType: "ed25519",
+            fingerprintSha256: "SHA256:key",
+            trust: "trusted",
+          };
+        }
+        if (channel === "tool:vault:status") return { setup: true, unlocked: true };
+        if (channel === "tool:release-package:remote-preflight") {
+          return new Promise((resolve) => {
+            resolvePreflight = resolve;
+          });
+        }
+        if (channel === "tool:release-package:start") {
+          expect(payload.preflightToken).toBe("preflight-1");
+          return { runId: "run-1" };
+        }
+        return {};
+      },
+    );
+
+    const [{ default: ReleasePackagePanel }, { useReleasePackageRuntime }] = await Promise.all([
+      import("./ReleasePackagePanel.vue"),
+      import("../composables/useReleasePackageRuntime"),
+    ]);
+    const runtime = useReleasePackageRuntime();
+    runtime.reset();
+    const renderer = createPanelRenderer();
+    const root = hostNode("root");
+    const app = renderer.createApp(ReleasePackagePanel);
+    registerElementStubs(app);
+    app.mount(root);
+    await flushMountedPanel();
+
+    await (findButton(root, "开始打包")?.props.onClick as () => Promise<void>)();
+    await flushMountedPanel();
+    const confirmUpload = findButton(root, "确认构建并上传");
+    expect(
+      confirmUpload,
+      `${buttonTexts(root).join(" | ")} calls=${panelHarness.invoke.mock.calls.map((call) => call[0]).join(",")}`,
+    ).not.toBeNull();
+    const startPromise = (confirmUpload?.props.onClick as () => Promise<void>)();
+    for (let index = 0; index < 4; index += 1) await flushMountedPanel();
+
+    const progressBlock = findNode(
+      root,
+      (node) => node.type === "div" && node.props.class === "release-package-preflight-loading",
+    );
+    expect(
+      progressBlock,
+      `calls=${panelHarness.invoke.mock.calls.map((call) => call[0]).join(",")}`,
+    ).not.toBeNull();
+    expect(nodeText(progressBlock as unknown as HostNode)).toContain("正在检查远程目标");
+    expect(nodeText(progressBlock as unknown as HostNode)).toContain(
+      "正在连接服务器并确认远程目标是否存在",
+    );
+    expect(buttonTexts(root)).toContain("终止打包");
+
+    resolvePreflight({ preflightToken: "preflight-1", expiresAt: "later", targets: [] });
+    for (let index = 0; index < 4; index += 1) await flushMountedPanel();
+    await startPromise;
+    await flushMountedPanel();
+    expect(
+      findNode(
+        root,
+        (node) => node.type === "div" && node.props.class === "release-package-preflight-loading",
+      ),
+    ).toBeNull();
+    const channels = panelHarness.invoke.mock.calls.map((call) => call[0]);
+    expect(channels.indexOf("tool:release-package:remote-preflight")).toBeLessThan(
+      channels.indexOf("tool:release-package:start"),
+    );
+    app.unmount();
+    runtime.reset();
+  });
+
   it.each([
     {
       flow: "upload retry",

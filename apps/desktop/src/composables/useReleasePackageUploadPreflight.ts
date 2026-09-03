@@ -12,11 +12,14 @@ interface PreflightInput {
   privateKeyPassphrase?: string;
 }
 
+export type ReleasePackagePreflightStage = "probe" | "trust" | "check";
+
 export function useReleasePackageUploadPreflight() {
   const probeResult = ref<ReleasePackageRemoteProbeResult | null>(null);
   const preflightResult = ref<ReleasePackageRemotePreflightResult | null>(null);
   const preflightToken = ref("");
   const checking = ref(false);
+  const stage = ref<ReleasePackagePreflightStage | null>(null);
   let requestToken = 0;
 
   function clearPreflight(): void {
@@ -53,6 +56,7 @@ export function useReleasePackageUploadPreflight() {
     await discardCurrentState();
     if (token !== requestToken) return null;
     checking.value = true;
+    stage.value = "probe";
     try {
       const result = (await invokeToolByChannel("tool:release-package:remote-probe", {
         environmentId,
@@ -67,7 +71,10 @@ export function useReleasePackageUploadPreflight() {
       if (token === requestToken) probeResult.value = null;
       throw error;
     } finally {
-      if (token === requestToken) checking.value = false;
+      if (token === requestToken) {
+        checking.value = false;
+        stage.value = null;
+      }
     }
   }
 
@@ -82,6 +89,7 @@ export function useReleasePackageUploadPreflight() {
     await discardCurrentPreflight();
     if (token !== requestToken) return null;
     checking.value = true;
+    stage.value = "trust";
     try {
       const result = (await invokeToolByChannel("tool:release-package:host-trust", {
         environmentId,
@@ -95,7 +103,10 @@ export function useReleasePackageUploadPreflight() {
       probeResult.value = result;
       return result;
     } finally {
-      if (token === requestToken) checking.value = false;
+      if (token === requestToken) {
+        checking.value = false;
+        stage.value = null;
+      }
     }
   }
 
@@ -107,6 +118,7 @@ export function useReleasePackageUploadPreflight() {
     await discardCurrentPreflight();
     if (token !== requestToken) return null;
     checking.value = true;
+    stage.value = "check";
     try {
       const result = (await invokeToolByChannel("tool:release-package:remote-preflight", {
         ...input,
@@ -120,7 +132,10 @@ export function useReleasePackageUploadPreflight() {
       preflightToken.value = result.preflightToken;
       return result;
     } finally {
-      if (token === requestToken) checking.value = false;
+      if (token === requestToken) {
+        checking.value = false;
+        stage.value = null;
+      }
     }
   }
 
@@ -133,6 +148,7 @@ export function useReleasePackageUploadPreflight() {
     probeResult.value = null;
     clearPreflight();
     checking.value = false;
+    stage.value = null;
     try {
       await discardTokens(tokens);
     } finally {
@@ -140,6 +156,7 @@ export function useReleasePackageUploadPreflight() {
         probeResult.value = null;
         clearPreflight();
         checking.value = false;
+        stage.value = null;
       }
     }
   }
@@ -158,5 +175,6 @@ export function useReleasePackageUploadPreflight() {
     check,
     cancel,
     reset,
+    stage,
   };
 }
