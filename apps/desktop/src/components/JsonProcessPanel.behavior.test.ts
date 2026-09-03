@@ -118,18 +118,21 @@ const SegmentedStub = defineComponent({
   props: {
     modelValue: { type: String, default: "" },
     options: { type: Array, default: () => [] },
+    disabled: { type: Boolean, default: false },
   },
   emits: ["update:modelValue"],
   setup(props, { attrs, emit }) {
+    // 布尔 false 会被 Vue 字符串化为 disabled="false" 属性,这里显式按存在性渲染
     return () =>
       h(
         "div",
-        { ...attrs },
+        { ...attrs, ...(props.disabled ? { disabled: "" } : {}) },
         (props.options as Array<{ label: string; value: string }>).map((option) =>
           h(
             "button",
             {
               "data-segmented": option.value,
+              ...(props.disabled ? { disabled: true } : {}),
               onClick: () => emit("update:modelValue", option.value),
             },
             option.label,
@@ -341,6 +344,36 @@ describe("JsonProcessPanel 一键粘贴", () => {
     button(root, "paste-input")!.click();
     await settle();
     expect(harness.error).toHaveBeenCalledWith(expect.stringContaining("读取剪贴板失败"));
+  });
+});
+
+describe("JsonProcessPanel 输出模式切换", () => {
+  it("stays resident in the output header, disabled without tree-eligible output", async () => {
+    const root = mountPanel();
+    const outputSwitch = root.querySelector('[aria-label="输出模式"]');
+    expect(outputSwitch).not.toBeNull();
+    // 输出为空(非 JSON)时切换器不可用
+    expect(outputSwitch!.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("enables and switches the output area to tree view after formatting", async () => {
+    const root = mountPanel();
+    await setInput(root, '{"a":1}');
+    await vi.advanceTimersByTimeAsync(300);
+    await settle();
+    button(root, "format-json")!.click();
+    await settle();
+
+    const outputSwitch = root.querySelector('[aria-label="输出模式"]');
+    expect(outputSwitch!.hasAttribute("disabled")).toBe(false);
+
+    // 第一个 tree 选项属于顶栏输入切换,第二个才是输出区切换
+    const treeOptions = root.querySelectorAll('[data-segmented="tree"]');
+    expect(treeOptions.length).toBe(2);
+    (treeOptions[1] as HTMLButtonElement).click();
+    await settle();
+    expect(outputTextarea(root)).toBeNull();
+    expect(root.querySelector('[data-tree="处理结果树形查看"]')).not.toBeNull();
   });
 });
 

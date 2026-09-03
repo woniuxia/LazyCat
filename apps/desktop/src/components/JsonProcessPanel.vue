@@ -77,6 +77,14 @@
               @click="backfillInput"
               >作为输入</el-button
             >
+            <el-segmented
+              :model-value="outputMode"
+              :options="OUTPUT_MODE_OPTIONS"
+              size="small"
+              :disabled="!outputTreeAvailable"
+              aria-label="输出模式"
+              @update:model-value="outputMode = $event as InputMode"
+            />
           </div>
         </div>
         <template v-if="outputMode === 'text' || !outputTreeAvailable">
@@ -95,15 +103,6 @@
           :default-expand-depth="2"
           :copy-text="output"
           aria-label="处理结果树形查看"
-        />
-        <el-segmented
-          v-if="outputTreeAvailable"
-          class="output-mode-switch"
-          :model-value="outputMode"
-          :options="OUTPUT_MODE_OPTIONS"
-          size="small"
-          aria-label="输出模式"
-          @update:model-value="outputMode = $event as InputMode"
         />
       </div>
     </div>
@@ -438,7 +437,6 @@ defineExpose({ applyExternalInput });
   min-height: 200px;
 }
 .output-wrap {
-  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -446,9 +444,6 @@ defineExpose({ applyExternalInput });
 }
 .output-wrap :deep(.monaco-pane) {
   flex: 1 1 auto;
-  /* 相对定位 + 0 层叠:Monaco 内部 widget 收进自己上下文,悬浮的切换控件才能压在其上 */
-  position: relative;
-  z-index: 0;
 }
 .output-wrap .output-tree {
   flex: 1 1 auto;
@@ -469,24 +464,9 @@ defineExpose({ applyExternalInput });
 }
 .column-actions {
   display: flex;
+  align-items: center;
   gap: 6px;
   flex-shrink: 0;
-}
-.output-mode-switch {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  z-index: 1;
-  padding: 2px;
-  background: var(--lc-surface-0);
-  border: 1px solid var(--lc-border);
-  border-radius: var(--lc-radius-sm);
-  box-shadow: var(--lc-shadow-sm);
-  opacity: 0.9;
-  transition: opacity var(--lc-duration) var(--lc-ease);
-}
-.output-mode-switch:hover {
-  opacity: 1;
 }
 
 @media (max-width: 900px) {
