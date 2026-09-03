@@ -253,7 +253,7 @@ function copyOutput() {
 
 /**
  * 一键粘贴:读取剪贴板文本写回输入区,复用 applyExternalInput 的外部换文档路径,
- * 树形模式下由 watch(input) 闸门决定重建树或切回文本。
+ * 合法 JSON 的格式化结果自动展示到输出区。
  */
 async function pasteIntoInput() {
   let text: string;
@@ -268,8 +268,8 @@ async function pasteIntoInput() {
     ElMessage.warning("剪贴板为空");
     return;
   }
-  applyExternalInput(text);
-  ElMessage.success("已粘贴到输入区");
+  const formatted = applyExternalInput(text);
+  ElMessage.success(formatted ? "已粘贴并格式化" : "已粘贴到输入区");
 }
 
 /**
@@ -392,20 +392,25 @@ function backfillInput() {
 }
 
 /**
- * 自动格式化:外部文本进入(粘贴/智能注入/作为输入回填)时,
- * 合法 JSON 自动整理为 2 空格缩进,非 JSON 内容(如 XML/YAML)保持原文。
- * 与树形序列化同一套精度语义:经 parse/stringify 的数字按 JS number 重写。
+ * 合法 JSON → 2 空格缩进;非法/非 JSON(如 XML/YAML)返回 null,不视为格式化产物。
  */
-function maybeFormatJson(text: string): string {
+function formatJsonIfValid(text: string): string | null {
   try {
     return JSON.stringify(JSON.parse(text), null, 2);
   } catch {
-    return text;
+    return null;
   }
 }
 
-function applyExternalInput(text: string) {
-  input.value = maybeFormatJson(text);
+/**
+ * 外部文本进入(粘贴/智能注入/作为输入回填):输入区保留原文,
+ * 合法 JSON 的格式化结果自动展示到输出区;返回是否产生了格式化产物。
+ */
+function applyExternalInput(text: string): boolean {
+  input.value = text;
+  const formatted = formatJsonIfValid(text);
+  if (formatted !== null) output.value = formatted;
+  return formatted !== null;
 }
 
 defineExpose({ applyExternalInput });

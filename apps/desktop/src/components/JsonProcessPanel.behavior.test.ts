@@ -243,8 +243,9 @@ describe("JsonProcessPanel 作为输入回填", () => {
 
     button(root, "as-input")!.click();
     await settle();
-    // 回填的压缩 JSON 经 applyExternalInput 自动格式化
-    expect(inputTextarea(root)!.value).toBe('{\n  "a": 1,\n  "b": 2\n}');
+    // 输入区保留压缩原文,回填后输出区自动变为格式化产物
+    expect(inputTextarea(root)!.value).toBe('{"a":1,"b":2}');
+    expect(outputTextarea(root)!.value).toBe('{\n  "a": 1,\n  "b": 2\n}');
   });
 
   it("keeps tree mode on a valid backfill and falls back to text when the gate rejects", async () => {
@@ -328,9 +329,10 @@ describe("JsonProcessPanel 一键粘贴", () => {
     clipboardRead.mockResolvedValue('{"paste":1}');
     button(root, "paste-input")!.click();
     await settle();
-    // 合法 JSON 粘贴后自动格式化为 2 空格缩进
-    expect(inputTextarea(root)!.value).toBe('{\n  "paste": 1\n}');
-    expect(harness.success).toHaveBeenCalledWith("已粘贴到输入区");
+    // 输入区保留原文,格式化结果自动展示在输出区
+    expect(inputTextarea(root)!.value).toBe('{"paste":1}');
+    expect(outputTextarea(root)!.value).toBe('{\n  "paste": 1\n}');
+    expect(harness.success).toHaveBeenCalledWith("已粘贴并格式化");
   });
 
   it("keeps non-JSON external text untouched", async () => {
@@ -339,6 +341,8 @@ describe("JsonProcessPanel 一键粘贴", () => {
     button(root, "paste-input")!.click();
     await settle();
     expect(inputTextarea(root)!.value).toBe("<note>xml</note>");
+    // 非 JSON 不产生格式化产物,输出区保持原状
+    expect(outputTextarea(root)!.value).toBe("");
   });
 
   it("reports empty and unreadable clipboards explicitly", async () => {
