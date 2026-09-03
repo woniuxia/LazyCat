@@ -35,8 +35,8 @@
     "globals": "^17.8.0",
     "prettier": "^3.4.2",
     "puppeteer-core": "25.4.0",
-    "typescript": "^5.7.3",
-    "typescript-eslint": "^8.65.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.69.0",
     "yaml": "2.8.3"
   }
 }

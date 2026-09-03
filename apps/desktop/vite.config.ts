@@ -33,8 +33,12 @@ export default defineConfig({
         spotlight: resolve(__dirname, "spotlight.html"),
       },
       output: {
-        manualChunks: {
-          "element-plus": ["element-plus"],
+        // Rolldown（vite 8）不再支持对象形式的 manualChunks，仅接受函数
+        manualChunks: (id) => {
+          if (/[\\/]node_modules[\\/]element-plus[\\/]/.test(id)) {
+            return "element-plus";
+          }
+          return undefined;
         },
       },
     },
