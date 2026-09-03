@@ -391,8 +391,21 @@ function backfillInput() {
   ElMessage.success("已回填到输入区");
 }
 
+/**
+ * 自动格式化:外部文本进入(粘贴/智能注入/作为输入回填)时,
+ * 合法 JSON 自动整理为 2 空格缩进,非 JSON 内容(如 XML/YAML)保持原文。
+ * 与树形序列化同一套精度语义:经 parse/stringify 的数字按 JS number 重写。
+ */
+function maybeFormatJson(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
+}
+
 function applyExternalInput(text: string) {
-  input.value = text;
+  input.value = maybeFormatJson(text);
 }
 
 defineExpose({ applyExternalInput });

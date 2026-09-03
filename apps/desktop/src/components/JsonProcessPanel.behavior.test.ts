@@ -243,7 +243,8 @@ describe("JsonProcessPanel 作为输入回填", () => {
 
     button(root, "as-input")!.click();
     await settle();
-    expect(inputTextarea(root)!.value).toBe('{"a":1,"b":2}');
+    // 回填的压缩 JSON 经 applyExternalInput 自动格式化
+    expect(inputTextarea(root)!.value).toBe('{\n  "a": 1,\n  "b": 2\n}');
   });
 
   it("keeps tree mode on a valid backfill and falls back to text when the gate rejects", async () => {
@@ -327,8 +328,17 @@ describe("JsonProcessPanel 一键粘贴", () => {
     clipboardRead.mockResolvedValue('{"paste":1}');
     button(root, "paste-input")!.click();
     await settle();
-    expect(inputTextarea(root)!.value).toBe('{"paste":1}');
+    // 合法 JSON 粘贴后自动格式化为 2 空格缩进
+    expect(inputTextarea(root)!.value).toBe('{\n  "paste": 1\n}');
     expect(harness.success).toHaveBeenCalledWith("已粘贴到输入区");
+  });
+
+  it("keeps non-JSON external text untouched", async () => {
+    const root = mountPanel();
+    clipboardRead.mockResolvedValue("<note>xml</note>");
+    button(root, "paste-input")!.click();
+    await settle();
+    expect(inputTextarea(root)!.value).toBe("<note>xml</note>");
   });
 
   it("reports empty and unreadable clipboards explicitly", async () => {
