@@ -441,6 +441,30 @@ pub(crate) fn start_manual_session(
     sink: Arc<dyn RemoteLogSink>,
     backfill_lines: u32,
 ) -> Result<String, String> {
+    start_manual_session_with_idle(
+        environment_id,
+        project_id,
+        environment,
+        path,
+        connector,
+        sink,
+        backfill_lines,
+        MANUAL_SESSION_IDLE_TIMEOUT,
+    )
+}
+
+/// 手动查看会话，允许用受控空闲时限驱动测试（不改变默认 30 分钟语义）。
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn start_manual_session_with_idle(
+    environment_id: i64,
+    project_id: i64,
+    environment: ReleasePackageEnvironmentKind,
+    path: &str,
+    connector: Arc<dyn Fn() -> Result<Box<dyn RemoteFs>, String> + Send + Sync>,
+    sink: Arc<dyn RemoteLogSink>,
+    backfill_lines: u32,
+    idle_timeout: Duration,
+) -> Result<String, String> {
     let mut manual = registry().manual_active.lock().unwrap();
     if manual.is_some() {
         return Err("已有一个远端日志查看会话在运行，请先关闭".into());
@@ -453,7 +477,7 @@ pub(crate) fn start_manual_session(
         project_id,
         environment,
         path.to_string(),
-        Some(MANUAL_SESSION_IDLE_TIMEOUT),
+        Some(idle_timeout),
         sink,
     ));
     session.spawn(connector, backfill_lines);
@@ -462,17 +486,16 @@ pub(crate) fn start_manual_session(
     let idle_handle = thread::Builder::new()
         .name("release-package-log-follow-idle".to_string())
         .spawn(move || {
-            let timeout = MANUAL_SESSION_IDLE_TIMEOUT;
             loop {
                 if idle_session.stop.load(Ordering::Acquire) {
                     return;
                 }
                 let last = *idle_session.last_activity.lock().unwrap();
-                if idle_expired(last, Instant::now(), timeout) {
+                if idle_expired(last, Instant::now(), idle_timeout) {
                     idle_session.request_stop();
                     return;
                 }
-                thread::sleep(Duration::from_secs(1));
+                thread::sleep(Duration::from_millis(1));
             }
         })
         .map_err(|error| format!("启动远端日志查看空闲监视失败：{error}"))?;
@@ -675,6 +698,38 @@ mod tests {
             MANUAL_SESSION_IDLE_TIMEOUT,
         ));
         assert_eq!(MANUAL_SESSION_IDLE_TIMEOUT, Duration::from_secs(30 * 60));
+    }
+
+    #[test]
+    fn manual_session_auto_disconnects_after_idle_timeout_with_stopped_broadcast() {
+        let _guard = manual_session_test_lock().lock().unwrap();
+        let sink = Arc::new(RecordingSink::default());
+        let idle_timeout = Duration::from_millis(60);
+        let session_id = start_manual_session_with_idle(
+            1,
+            7,
+            ReleasePackageEnvironmentKind::Test,
+            "/var/log/app.log",
+            fake_connector(vec![("stdout".to_string(), "hello".to_string())]),
+            Arc::clone(&sink) as Arc<dyn RemoteLogSink>,
+            500,
+            idle_timeout,
+        )
+        .unwrap();
+        // 空闲监视线程在 idle_timeout 后请求停止，跟随线程随后广播流已停止；
+        // 等待覆盖监测周期与停止广播后，会话应已收口（无需显式取消）。
+        thread::sleep(Duration::from_millis(idle_timeout.as_millis() as u64 + 400));
+        let was_active = cancel_manual_session(&session_id).unwrap_or(false);
+        let events = events_of(sink.as_ref());
+        assert!(
+            events
+                .iter()
+                .any(|event| event.kind == RemoteLogEventKind::Stopped),
+            "idle timeout must broadcast a stopped event"
+        );
+        assert!(events.iter().all(|event| event.run_id.is_none()));
+        // 空闲超时已使会话收口，取消不再视为正在运行。
+        assert!(!was_active);
     }
 
     #[test]
