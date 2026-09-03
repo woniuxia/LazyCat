@@ -708,9 +708,11 @@ describe("ReleasePackagePanel", () => {
     expect(source).toContain("$LASTEXITCODE");
   });
 
-  it("lets the outer page scroll through the full workspace", () => {
-    expect(source).toMatch(/\.release-package-panel\s*\{[^}]*flex:\s*0 0 auto;/s);
-    expect(source).toMatch(/\.release-package-workspace\s*\{[^}]*overflow:\s*visible;/s);
+  it("keeps scrolling inside the workspace panes", () => {
+    expect(source).toMatch(/\.release-package-panel\s*\{[^}]*overflow:\s*hidden;/s);
+    expect(source).toMatch(/\.release-package-workspace\s*\{[^}]*overflow:\s*hidden;/s);
+    expect(source).toMatch(/\.release-package-projects\s*\{[^}]*overflow-y:\s*auto;/s);
+    expect(source).toMatch(/\.release-package-editor\s*\{[^}]*overflow-y:\s*auto;/s);
   });
 
   it("renders command examples and reports clipboard failures", () => {

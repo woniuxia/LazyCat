@@ -143,8 +143,9 @@ mod tests {
 
     #[test]
     fn minimum_size_takes_priority_over_work_area_cap() {
+        // 高度比例 0.5 下，工作区 400 高的原始上限 200 低于最小高度 220。
         assert_eq!(
-            adaptive_card_size(&"x".repeat(2000), size(800.0, 600.0)),
+            adaptive_card_size(&"x".repeat(2000), size(800.0, 400.0)),
             size(360.0, 220.0)
         );
     }
