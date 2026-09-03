@@ -606,6 +606,18 @@
                         placeholder="例如：/srv/portal/app.jar"
                       />
                     </el-form-item>
+                    <el-form-item label="后端日志文件路径（可选）">
+                      <el-input
+                        v-model="environmentDraft.backendLogPath"
+                        :disabled="running"
+                        placeholder="例如：/var/log/portal/app.log"
+                      >
+                        <template #prepend>tail -n 500 -F</template>
+                      </el-input>
+                      <p class="command-hint">
+                        留空表示不启用远端日志跟随；上传提交后端文件后将实时查看该日志文件，仅观察、不落盘。
+                      </p>
+                    </el-form-item>
                   </div>
                   <div class="server-command-grid">
                     <el-form-item label="前端上传后命令（可选）">
@@ -718,6 +730,44 @@
             <span>{{ persistenceWarning.action }}</span>
             <code>{{ persistenceWarning.path }}</code>
             <span>{{ persistenceWarning.cause }}</span>
+          </div>
+          <div
+            v-if="remoteLogAvailable || remoteLogSupportsManualView"
+            class="remote-log-status"
+            :class="{ 'remote-log-alert': remoteLogAlert }"
+            role="status"
+            aria-live="polite"
+          >
+            <el-tag
+              :type="remoteLogTagType"
+              effect="plain"
+              size="small"
+              data-test="remote-log-status"
+            >
+              {{ remoteLogStatusLabel }}
+            </el-tag>
+            <span v-if="remoteLogError" class="remote-log-error">{{ remoteLogError }}</span>
+            <span v-if="remoteLogDropped > 0" class="remote-log-dropped">
+              已丢弃 {{ remoteLogDropped }} 行较旧内容
+            </span>
+            <div class="remote-log-actions">
+              <el-button
+                v-if="remoteLogAvailable"
+                :icon="Document"
+                size="small"
+                :disabled="running && !remoteLogAvailable"
+                @click="openRemoteLogViewer"
+                >打开远端日志</el-button
+              >
+              <el-button
+                v-if="remoteLogSupportsManualView && !remoteLogAvailable"
+                :icon="Search"
+                size="small"
+                :disabled="running || editorLocked || dirty"
+                @click="prepareManualLogView"
+                >手动查看远端日志</el-button
+              >
+            </div>
           </div>
           <div
             class="release-package-log-columns"
@@ -895,6 +945,162 @@
         </section>
       </main>
     </div>
+
+    <el-drawer
+      v-model="remoteLogDrawerVisible"
+      title="远端日志"
+      size="min(720px, 96vw)"
+      class="release-package-remote-log-drawer"
+      append-to-body
+    >
+      <template #header>
+        <div class="remote-log-drawer-header">
+          <strong>远端日志</strong>
+          <span v-if="remoteLogAvailable" class="remote-log-drawer-path">
+            {{ selectedEnvironment?.backendLogPath || "" }}
+          </span>
+          <el-tag
+            :type="remoteLogTagType"
+            effect="plain"
+            size="small"
+            data-test="remote-log-status"
+          >
+            {{ remoteLogStatusLabel }}
+          </el-tag>
+        </div>
+      </template>
+      <div class="remote-log-viewer">
+        <div class="remote-log-viewer-toolbar">
+          <el-input
+            v-model="remoteLogSearch"
+            placeholder="搜索远端日志"
+            clearable
+            class="remote-log-search"
+            data-test="remote-log-search"
+          >
+            <template #prepend><el-icon><Search /></el-icon></template>
+          </el-input>
+          <el-button
+            :icon="remoteLogFollowing ? VideoPause : VideoPlay"
+            size="small"
+            :disabled="remoteLogKind !== 'started'"
+            @click="toggleRemoteLogFollowing"
+          >
+            {{ remoteLogFollowing ? "暂停跟随" : "恢复跟随" }}
+          </el-button>
+          <el-button
+            :icon="Delete"
+            size="small"
+            :disabled="displayedRemoteLogLines.length === 0"
+            @click="clearRemoteLogViewer"
+          >
+            清屏
+          </el-button>
+          <el-button
+            :icon="CopyDocument"
+            size="small"
+            :disabled="displayedRemoteLogLines.length === 0"
+            @click="copyRemoteLog"
+          >
+            复制
+          </el-button>
+          <el-button
+            :icon="DocumentChecked"
+            size="small"
+            :disabled="displayedRemoteLogLines.length === 0"
+            @click="exportRemoteLog"
+          >
+            导出
+          </el-button>
+          <el-button
+            :icon="VideoPause"
+            size="small"
+            type="danger"
+            plain
+            :disabled="!remoteLogAvailable || remoteLogKind !== 'started'"
+            @click="stopRemoteLogViewer"
+          >
+            停止跟随
+          </el-button>
+        </div>
+        <div v-if="remoteLogDropped > 0" class="remote-log-notice" role="alert">
+          缓冲超出 {{ remoteLogBufferLimit }} 行，已丢弃最旧 {{ remoteLogDropped }} 行。
+        </div>
+        <div v-if="remoteLogKind === 'stopped'" class="remote-log-stopped" role="status">
+          流已停止
+        </div>
+        <div v-if="remoteLogError" class="remote-log-error" role="alert">
+          {{ remoteLogError }}
+        </div>
+        <div
+          ref="remoteLogContainer"
+          class="remote-log-content"
+          aria-live="polite"
+          aria-label="远端日志内容"
+        >
+          <div v-if="displayedRemoteLogLines.length === 0" class="log-empty">
+            {{ remoteLogKind === "started" ? "等待远端日志…" : "暂无远端日志" }}
+          </div>
+          <div
+            v-for="entry in displayedRemoteLogLines"
+            :key="entry.index"
+            class="log-line"
+            :class="{ stderr: entry.stream === 'stderr' }"
+          >
+            <span class="log-meta">[{{ entry.stream }}]</span>
+            <span>{{ entry.line }}</span>
+          </div>
+        </div>
+      </div>
+    </el-drawer>
+
+    <el-dialog
+      v-model="manualLogViewVisible"
+      title="手动查看远端日志"
+      width="min(600px, calc(100vw - 32px))"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!manualLogViewStarting"
+      :show-close="!manualLogViewStarting"
+      :before-close="beforeCloseManualLogViewDialog"
+      @closed="closeManualLogViewDialog"
+    >
+      <div class="manual-log-view-summary">
+        <div>
+          <span>环境</span>
+          <strong>{{ selectedEnvironmentKind === "production" ? "生产环境" : "测试环境" }}</strong>
+        </div>
+        <div v-if="selectedVaultCredential || environmentDraft.sshHost">
+          <span>服务器</span>
+          <code>{{ productionSshEndpoint }}</code>
+        </div>
+        <div>
+          <span>后端日志文件</span>
+          <code>{{ selectedEnvironment?.backendLogPath || environmentDraft.backendLogPath || "-" }}</code>
+        </div>
+      </div>
+      <p class="server-command-note">
+        手动查看与部署使用相同的安全顺序：生产确认、SSH 主机指纹信任、Vault 解锁后建立一次性日志查看会话，
+        默认 30 分钟无交互自动断开，可在查看器中随时停止。
+      </p>
+      <template #footer>
+        <el-button
+          v-if="selectedEnvironmentKind === 'production'"
+          :disabled="productionConfirmed"
+          @click="confirmManualLogViewProduction"
+        >
+          确认生产环境
+        </el-button>
+        <el-button @click="closeManualLogViewDialog">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="manualLogViewStarting"
+          :disabled="selectedEnvironmentKind === 'production' && !productionConfirmed"
+          @click="startManualLogView"
+        >
+          开始查看
+        </el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog
       v-model="confirmVisible"
@@ -1234,6 +1440,7 @@ import {
   FolderOpened,
   Plus,
   Refresh,
+  Search,
   VideoPause,
   VideoPlay,
 } from "@element-plus/icons-vue";
@@ -1263,6 +1470,8 @@ import type {
   ReleasePackageProject,
   ReleasePackageProjectLogScope,
   ReleasePackageProjectDraft,
+  ReleasePackageRemoteLogEventKind,
+  ReleasePackageRemoteLogLine,
   ReleasePackageRemoteProbeResult,
   ReleasePackageRunStatus,
   ReleasePackageStartResult,
@@ -1353,9 +1562,9 @@ const overwriteRemoteTargets = ref<ReleasePackageTarget[]>([]);
 const retryMode = ref(false);
 const commandRetryVisible = ref(false);
 const commandRetryStarting = ref(false);
-const vaultUnlockContext = ref<"start" | "command_retry" | null>(null);
+const vaultUnlockContext = ref<"start" | "command_retry" | "log_view" | null>(null);
 const vaultConfigurationError = ref("");
-const vaultConfigurationErrorContext = ref<"start" | "command_retry" | null>(null);
+const vaultConfigurationErrorContext = ref<"start" | "command_retry" | "log_view" | null>(null);
 const serverConfigSections = ref<string[]>([]);
 const vaultServerOptions = ref<VaultServerOption[]>([]);
 const vaultOptionsLoading = ref(false);
@@ -1365,6 +1574,7 @@ const projectTitleInput = ref<InputInstance | null>(null);
 const frontendLogContainer = ref<HTMLElement | null>(null);
 const backendLogContainer = ref<HTMLElement | null>(null);
 const uploadLogContainer = ref<HTMLElement | null>(null);
+const remoteLogContainer = ref<HTMLElement | null>(null);
 type ReleasePackageLogLane = "frontend" | "backend" | "upload";
 const logFollowState = reactive<Record<ReleasePackageLogLane, boolean>>({
   frontend: true,
@@ -1493,6 +1703,282 @@ const overallError = computed(() => currentProjectRuntime.value?.error ?? "");
 const persistenceWarning = computed(
   () => currentProjectRuntime.value?.persistenceWarning ?? null,
 );
+const remoteLog = computed(() => currentProjectRuntime.value?.remoteLog ?? null);
+const remoteLogAvailable = computed(
+  () => remoteLog.value !== null && remoteLog.value.sessionId !== "",
+);
+const remoteLogKind = computed<ReleasePackageRemoteLogEventKind>(
+  () => remoteLog.value?.kind ?? "stopped",
+);
+const remoteLogError = computed(() => remoteLog.value?.error ?? "");
+const remoteLogDropped = computed(() => remoteLog.value?.dropped ?? 0);
+const remoteLogSupportsManualView = computed(
+  () =>
+    selectedEnvironment.value?.packageType === "server_upload" &&
+    Boolean(selectedEnvironment.value?.backendLogPath),
+);
+const remoteLogAlert = computed(
+  () => remoteLogKind.value === "error" || status.value === "deployed_health_check_failed",
+);
+const remoteLogTagType = computed<
+  "primary" | "success" | "info" | "warning" | "danger"
+>(() => {
+  if (remoteLogKind.value === "started") return "primary";
+  if (remoteLogKind.value === "error") return "danger";
+  return "info";
+});
+const remoteLogStatusLabel = computed(() => {
+  if (remoteLogKind.value === "started") {
+    return status.value === "deployed_health_check_failed"
+      ? "远端日志跟随中 · 健康检查失败"
+      : "远端日志跟随中";
+  }
+  if (remoteLogKind.value === "error") return "远端日志查看失败";
+  return "远端日志已停止";
+});
+const remoteLogLines = computed<ReleasePackageRemoteLogLine[]>(
+  () => remoteLog.value?.lines ?? [],
+);
+const remoteLogDrawerVisible = ref(false);
+const remoteLogFollowing = ref(true);
+const remoteLogSearch = ref("");
+const remoteLogCleared = ref(false);
+const displayedRemoteLogLines = computed(() => {
+  const lines = remoteLogLines.value;
+  if (remoteLogCleared.value) return [];
+  const query = remoteLogSearch.value.trim();
+  if (!query) return lines;
+  return lines.filter((entry) => entry.line.includes(query));
+});
+const remoteLogBufferLimit = 5_000;
+const remoteLogOverflow = computed(
+  () => remoteLogDropped.value > 0 || remoteLogLines.value.length >= remoteLogBufferLimit,
+);
+
+function openRemoteLogViewer(): void {
+  if (!remoteLogAvailable.value) return;
+  remoteLogDrawerVisible.value = true;
+  remoteLogFollowing.value = remoteLogKind.value === "started";
+  remoteLogCleared.value = false;
+  remoteLogSearch.value = "";
+  touchActiveRemoteLog();
+  const sessionId = remoteLog.value?.sessionId;
+  if (sessionId) void runtime.fetchRemoteLogBuffer(sessionId);
+}
+
+function touchActiveRemoteLog(): void {
+  const sessionId = remoteLog.value?.sessionId;
+  if (!sessionId) return;
+  void runtime.touchRemoteLogSession(sessionId).catch((error) => showError(error));
+}
+
+async function exportRemoteLog(): Promise<void> {
+  const lines = displayedRemoteLogLines.value;
+  if (lines.length === 0) {
+    ElMessage.info("当前没有可导出的远端日志内容");
+    return;
+  }
+  const text = lines.map((entry) => `[${entry.stream}] ${entry.line}`).join("\n");
+  const defaultPath = `remote-log-${new Date().toISOString().slice(0, 10)}.txt`;
+  const selected = await import("@tauri-apps/plugin-dialog").then((module) =>
+    module.save({ defaultPath }),
+  );
+  if (!selected) return;
+  try {
+    await invokeToolByChannel("tool:file:write-text", { path: selected, content: text });
+    ElMessage.success(`已导出 ${selected}`);
+  } catch (error) {
+    showError(error);
+  }
+}
+
+function clearRemoteLogViewer(): void {
+  remoteLogCleared.value = true;
+  remoteLogSearch.value = "";
+  touchActiveRemoteLog();
+}
+
+async function copyRemoteLog(): Promise<void> {
+  const text = displayedRemoteLogLines.value
+    .map((entry) => `[${entry.stream}] ${entry.line}`)
+    .join("\n");
+  if (!text) {
+    ElMessage.info("当前没有可复制的远端日志内容");
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    ElMessage.success("远端日志已复制");
+  } catch (error) {
+    showError(error);
+  }
+}
+
+function toggleRemoteLogFollowing(): void {
+  remoteLogFollowing.value = !remoteLogFollowing.value;
+  touchActiveRemoteLog();
+  if (remoteLogFollowing.value) {
+    remoteLogCleared.value = false;
+    const sessionId = remoteLog.value?.sessionId;
+    if (sessionId) void runtime.fetchRemoteLogBuffer(sessionId);
+  }
+}
+
+async function stopRemoteLogViewer(): Promise<void> {
+  const sessionId = remoteLog.value?.sessionId;
+  if (sessionId) {
+    try {
+      await runtime.cancelRemoteLogSession(sessionId);
+    } catch (error) {
+      showError(error);
+    }
+  }
+  remoteLogDrawerVisible.value = false;
+}
+
+function manualViewEnvironmentId(): number | null {
+  return selectedEnvironment.value?.id ?? null;
+}
+
+async function prepareManualLogView(): Promise<void> {
+  const environmentId = manualViewEnvironmentId();
+  if (environmentId === null) return;
+  await resetManualLogViewDialog();
+  manualLogViewVisible.value = true;
+  await loadVaultServerOptions();
+}
+
+const manualLogViewVisible = ref(false);
+const manualLogViewStarting = ref(false);
+const manualLogViewToken = ref("");
+let manualLogViewCancellation: (() => void) | null = null;
+
+function createManualLogViewCancellationSignal(): Promise<null> {
+  return new Promise((resolve) => {
+    manualLogViewCancellation = () => {
+      resolve(null);
+      manualLogViewCancellation = null;
+    };
+  });
+}
+
+async function resetManualLogViewDialog(): Promise<void> {
+  manualLogViewStarting.value = false;
+  productionConfirmed.value = false;
+  manualLogViewToken.value = "";
+  try {
+    await uploadPreflight.cancel();
+  } catch (error) {
+    showError(error);
+  }
+}
+
+async function closeManualLogViewDialog(): Promise<void> {
+  manualLogViewVisible.value = false;
+  await resetManualLogViewDialog();
+}
+
+async function beforeCloseManualLogViewDialog(done: () => void): Promise<void> {
+  if (manualLogViewStarting.value) return;
+  try {
+    await uploadPreflight.cancel();
+    done();
+  } catch (error) {
+    showError(error);
+  }
+}
+
+function confirmManualLogViewProduction(): void {
+  if (selectedEnvironmentKind.value === "production" && !productionConfirmed.value) {
+    productionConfirmed.value = true;
+  }
+}
+
+async function startManualLogView(): Promise<void> {
+  if (manualLogViewStarting.value) return;
+  const environmentId = manualViewEnvironmentId();
+  if (environmentId === null) {
+    ElMessage.warning("请先选择环境");
+    return;
+  }
+  if (selectedEnvironmentKind.value === "production" && !productionConfirmed.value) {
+    ElMessage.warning("请先确认生产环境");
+    return;
+  }
+  manualLogViewStarting.value = true;
+  const cancellation = createManualLogViewCancellationSignal();
+  let awaitingVaultUnlock = false;
+  try {
+    const hostTrusted = await Promise.race([
+      ensureHostTrusted(environmentId),
+      cancellation,
+    ]);
+    if (hostTrusted === null || !hostTrusted) return;
+    if (
+      environmentDraft.sshAuthType === "password" &&
+      !(await requireVaultForContinuation(
+        "log_view",
+        startVaultCredentialLabel(),
+        startManualLogView,
+      ))
+    ) {
+      awaitingVaultUnlock = true;
+      return;
+    }
+    const preflight = (await Promise.race([
+      invokeToolByChannel("tool:release-package:log-view-preflight", {
+        environmentId,
+        probeToken: uploadPreflight.probeResult.value?.probeToken,
+        ...(environmentDraft.sshAuthType === "private_key"
+          ? { privateKeyPassphrase: credentialSecret.value || undefined }
+          : {}),
+      }),
+      cancellation,
+    ])) as ReleasePackageLogViewPreflightResult | null;
+    if (!preflight) return;
+    manualLogViewToken.value = preflight.authToken;
+    const started = (await Promise.race([
+      invokeToolByChannel("tool:release-package:log-view-start", {
+        environmentId,
+        authToken: preflight.authToken,
+      }),
+      cancellation,
+    ])) as ReleasePackageLogViewStartResult | null;
+    if (!started) return;
+    const runtimeEnvironment = runtime.getEnvironmentRuntime(environmentId);
+    runtimeEnvironment.remoteLog.sessionId = started.sessionId;
+    runtimeEnvironment.remoteLog.kind = "started";
+    runtimeEnvironment.remoteLog.lines = [];
+    runtimeEnvironment.remoteLog.dropped = 0;
+    runtimeEnvironment.remoteLog.error = "";
+    manualLogViewVisible.value = false;
+    await resetManualLogViewDialog();
+    openRemoteLogViewer();
+    const sessionId = started.sessionId;
+    if (sessionId) void runtime.fetchRemoteLogBuffer(sessionId);
+  } catch (error) {
+    if (
+      environmentDraft.sshAuthType === "password" &&
+      isVaultLockedError(error)
+    ) {
+      requestVaultForContinuation("log_view", startVaultCredentialLabel(), startManualLogView);
+      return;
+    }
+    await handleUploadIntegrationError(error);
+  } finally {
+    manualLogViewStarting.value = false;
+    if (!awaitingVaultUnlock) manualLogViewCancellation = null;
+  }
+}
+
+async function cancelManualLogViewPrepare(): Promise<void> {
+  manualLogViewCancellation?.();
+  try {
+    await uploadPreflight.cancel();
+  } catch (error) {
+    showError(error);
+  }
+}
 const frontendError = computed(() => currentProjectRuntime.value?.targetErrors.frontend ?? "");
 const backendError = computed(() => currentProjectRuntime.value?.targetErrors.backend ?? "");
 const frontendCommandStatus = computed<ReleasePackageCommandStatus>(
@@ -1664,7 +2150,7 @@ function openVault(): void {
 
 async function handleUploadIntegrationError(
   error: unknown,
-  context?: "start" | "command_retry",
+  context?: "start" | "command_retry" | "log_view",
 ): Promise<void> {
   const message = error instanceof Error ? error.message : String(error);
   let configurationError = "";
@@ -2030,11 +2516,14 @@ async function choosePrivateKey(): Promise<void> {
 async function clearSensitiveStartState(): Promise<void> {
   credentialSecret.value = "";
   overwriteRemoteTargets.value = [];
-  if (vaultConfigurationErrorContext.value === "start") {
+  if (
+    vaultConfigurationErrorContext.value === "start" ||
+    vaultConfigurationErrorContext.value === "log_view"
+  ) {
     vaultConfigurationError.value = "";
     vaultConfigurationErrorContext.value = null;
   }
-  if (vaultUnlockContext.value === "start") {
+  if (vaultUnlockContext.value === "start" || vaultUnlockContext.value === "log_view") {
     vaultUnlockContext.value = null;
     vaultInlineUnlock.reset();
   }
@@ -2799,6 +3288,14 @@ function resetLogFollowStateAndScroll(): void {
   void scrollLogToBottom("upload", true);
 }
 
+async function scrollRemoteLogToBottom(force = false): Promise<void> {
+  await nextTick();
+  const container = remoteLogContainer.value;
+  if (!container) return;
+  if (!force && !remoteLogFollowing.value) return;
+  container.scrollTop = container.scrollHeight;
+}
+
 watch(
   () => frontendLogs.value.length,
   () => void scrollLogToBottom("frontend"),
@@ -2814,6 +3311,10 @@ watch(
 watch(
   () => selectedEnvironment.value?.id,
   () => resetLogFollowStateAndScroll(),
+);
+watch(
+  () => remoteLogLines.value.length,
+  () => void scrollRemoteLogToBottom(),
 );
 watch(
   () => currentProjectRuntime.value?.runId,

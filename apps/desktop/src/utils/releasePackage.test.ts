@@ -67,6 +67,7 @@ const testEnvironment: ReleasePackageEnvironmentConfig = {
   sshPrivateKeyPath: "",
   frontendRemoteDir: "/srv/test/web",
   backendRemotePath: "/srv/test/portal.jar",
+  backendLogPath: "",
   postUploadCommandTimeoutSeconds: 600,
   healthCheckEnabled: false,
   healthCheckUrl: "",
@@ -260,6 +261,7 @@ Copy-Item -Path '.\\config\\*' -Destination '.\\release\\config' -Recurse -Force
       sshPrivateKeyPath: "",
       frontendRemoteDir: "",
       backendRemotePath: "",
+      backendLogPath: "",
       postUploadCommandTimeoutSeconds: 600,
       healthCheckEnabled: false,
       healthCheckUrl: "",
@@ -326,6 +328,7 @@ Copy-Item -Path '.\\config\\*' -Destination '.\\release\\config' -Recurse -Force
       sshPrivateKeyPath: testEnvironment.sshPrivateKeyPath,
       frontendRemoteDir: testEnvironment.frontendRemoteDir,
       backendRemotePath: testEnvironment.backendRemotePath,
+      backendLogPath: testEnvironment.backendLogPath,
       healthCheckEnabled: testEnvironment.healthCheckEnabled,
       healthCheckUrl: testEnvironment.healthCheckUrl,
       healthCheckMaxRetries: testEnvironment.healthCheckMaxRetries,
@@ -353,6 +356,7 @@ Copy-Item -Path '.\\config\\*' -Destination '.\\release\\config' -Recurse -Force
       sshPrivateKeyPath: productionEnvironment.sshPrivateKeyPath,
       frontendRemoteDir: productionEnvironment.frontendRemoteDir,
       backendRemotePath: productionEnvironment.backendRemotePath,
+      backendLogPath: productionEnvironment.backendLogPath,
       healthCheckEnabled: productionEnvironment.healthCheckEnabled,
       healthCheckUrl: productionEnvironment.healthCheckUrl,
       healthCheckMaxRetries: productionEnvironment.healthCheckMaxRetries,
@@ -636,6 +640,42 @@ Copy-Item -Path '.\\config\\*' -Destination '.\\release\\config' -Recurse -Force
 
     draft.packageType = "local_archive";
     expect(validateReleasePackageEnvironmentDraft(draft)).toBe("请选择归档根目录");
+  });
+
+  it("accepts empty backend log path and rejects non-absolute or shell-metacharacter paths", () => {
+    const draft = createEmptyReleasePackageEnvironmentDraft();
+    Object.assign(draft, {
+      packageType: "server_upload",
+      sshHost: "10.0.0.8",
+      sshUsername: "deploy",
+      vaultEntryId: 17,
+      frontendRemoteDir: "/srv/app/web",
+      backendRemotePath: "/srv/app/app.jar",
+    });
+    expect(validateReleasePackageUpload(draft)).toBeNull();
+
+    draft.backendLogPath = "var/log/app.log";
+    expect(validateReleasePackageUpload(draft)).toBe(
+      "后端日志文件路径必须是规范的绝对 Linux 路径且不能是根目录",
+    );
+
+    draft.backendLogPath = "/";
+    expect(validateReleasePackageUpload(draft)).toBe(
+      "后端日志文件路径必须是规范的绝对 Linux 路径且不能是根目录",
+    );
+
+    draft.backendLogPath = "/var/log/../app.log";
+    expect(validateReleasePackageUpload(draft)).toBe(
+      "后端日志文件路径必须是规范的 Linux 绝对路径",
+    );
+
+    draft.backendLogPath = "/var/log/app.log; touch /tmp/x";
+    expect(validateReleasePackageUpload(draft)).toBe(
+      "后端日志文件路径不能包含 shell 元字符",
+    );
+
+    draft.backendLogPath = "/var/log/app.log";
+    expect(validateReleasePackageUpload(draft)).toBeNull();
   });
 
   it.each([

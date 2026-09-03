@@ -175,6 +175,7 @@ export function createEmptyReleasePackageEnvironmentDraft(): ReleasePackageEnvir
     sshPrivateKeyPath: "",
     frontendRemoteDir: "",
     backendRemotePath: "",
+    backendLogPath: "",
     postUploadCommandTimeoutSeconds: 600,
   };
 }
@@ -224,6 +225,7 @@ export function environmentToReleasePackageDraft(
     sshPrivateKeyPath: environment.sshPrivateKeyPath,
     frontendRemoteDir: environment.frontendRemoteDir,
     backendRemotePath: environment.backendRemotePath,
+    backendLogPath: environment.backendLogPath,
     postUploadCommandTimeoutSeconds: environment.postUploadCommandTimeoutSeconds,
   });
 }
@@ -266,6 +268,7 @@ export function normalizeReleasePackageEnvironmentDraft(
     sshPrivateKeyPath: draft.sshPrivateKeyPath.trim(),
     frontendRemoteDir: draft.frontendRemoteDir.trim(),
     backendRemotePath: draft.backendRemotePath.trim(),
+    backendLogPath: draft.backendLogPath.trim(),
     postUploadCommandTimeoutSeconds: draft.postUploadCommandTimeoutSeconds,
   };
 }
@@ -304,7 +307,22 @@ export function validateReleasePackageUpload(draft: ReleasePackageEnvironmentDra
   if (!isCanonicalLinuxPath(value.backendRemotePath)) {
     return "后端远程文件路径必须是规范的 Linux 绝对路径";
   }
+  if (value.backendLogPath) {
+    if (!value.backendLogPath.startsWith("/") || value.backendLogPath === "/") {
+      return "后端日志文件路径必须是规范的绝对 Linux 路径且不能是根目录";
+    }
+    if (!isCanonicalLinuxPath(value.backendLogPath)) {
+      return "后端日志文件路径必须是规范的 Linux 绝对路径";
+    }
+    if (hasShellMetacharacters(value.backendLogPath)) {
+      return "后端日志文件路径不能包含 shell 元字符";
+    }
+  }
   return null;
+}
+
+function hasShellMetacharacters(value: string): boolean {
+  return /[;&|<>`$(){}\[\]#?*~'"\r\n]/u.test(value);
 }
 
 function isCanonicalLinuxPath(value: string): boolean {

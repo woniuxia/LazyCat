@@ -106,7 +106,7 @@ describe("release package runtime state", () => {
     const runtime = useReleasePackageRuntime();
     await runtime.ensureListeners();
     await runtime.ensureListeners();
-    expect(listenMock).toHaveBeenCalledTimes(2);
+    expect(listenMock).toHaveBeenCalledTimes(3);
 
     runtime.beginStart(41);
     emit("release-package://log", log("run-1", 41, "frontend ready"));
@@ -329,5 +329,156 @@ describe("release package runtime state", () => {
 
     runtime.beginStart(41);
     expect(runtime.getEnvironmentRuntime(41).persistenceWarning).toBeNull();
+  });
+
+  it("keeps remote log state per environment and mirrors the ring buffer drop rules", async () => {
+    listenMock.mockImplementation(
+      async (name: string, handler: (event: { payload: unknown }) => void) => {
+        listeners.set(name, handler);
+        return vi.fn();
+      },
+    );
+    const runtime = useReleasePackageRuntime();
+    await runtime.ensureListeners();
+    runtime.beginStart(41);
+    runtime.bindStartedRun("run-1", 41);
+
+    emit("release-package://remote-log", {
+      sessionId: "run-1",
+      runId: "run-1",
+      environmentId: 41,
+      projectId: 7,
+      environment: "test",
+      kind: "started",
+    });
+    for (let index = 0; index < 10; index += 1) {
+      emit("release-package://remote-log", {
+        sessionId: "run-1",
+        runId: "run-1",
+        environmentId: 41,
+        projectId: 7,
+        environment: "test",
+        kind: "line",
+        index,
+        stream: "stdout",
+        line: `line-${index}`,
+      });
+    }
+    emit("release-package://remote-log", {
+      sessionId: "run-1",
+      runId: "run-1",
+      environmentId: 41,
+      projectId: 7,
+      environment: "test",
+      kind: "dropped",
+      dropped: 2,
+    });
+
+    const remoteLog = runtime.getEnvironmentRuntime(41).remoteLog;
+    expect(remoteLog.sessionId).toBe("run-1");
+    expect(remoteLog.kind).toBe("started");
+    expect(remoteLog.lines.map((entry) => entry.line)).toEqual(
+      Array.from({ length: 10 }, (_, index) => `line-${index}`),
+    );
+    expect(remoteLog.dropped).toBe(2);
+
+    // 停止事件只标记结束，不清缓冲。
+    emit("release-package://remote-log", {
+      sessionId: "run-1",
+      runId: "run-1",
+      environmentId: 41,
+      projectId: 7,
+      environment: "test",
+      kind: "stopped",
+    });
+    expect(runtime.getEnvironmentRuntime(41).remoteLog.kind).toBe("stopped");
+    expect(runtime.getEnvironmentRuntime(41).remoteLog.lines.length).toBe(10);
+
+    // 新会话 started 重置缓冲。
+    emit("release-package://remote-log", {
+      sessionId: "run-2",
+      runId: "run-2",
+      environmentId: 41,
+      projectId: 7,
+      environment: "test",
+      kind: "started",
+    });
+    expect(runtime.getEnvironmentRuntime(41).remoteLog.sessionId).toBe("run-2");
+    expect(runtime.getEnvironmentRuntime(41).remoteLog.lines).toEqual([]);
+    expect(runtime.getEnvironmentRuntime(41).remoteLog.dropped).toBe(0);
+  });
+
+  it("copies a downloadable remote log buffer snapshot through the viewer IPC", async () => {
+    invokeMock.mockResolvedValue({
+      sessionId: "manual-1",
+      lines: [{ index: 0, stream: "stdout", line: "buffered" }],
+      dropped: 1,
+      nextIndex: 1,
+    });
+    const runtime = useReleasePackageRuntime();
+    runtime.beginStart(41);
+    runtime.getEnvironmentRuntime(41).remoteLog.sessionId = "manual-1";
+    await runtime.fetchRemoteLogBuffer("manual-1");
+    expect(invokeMock).toHaveBeenCalledWith("tool:release-package:log-view-buffer", {
+      sessionId: "manual-1",
+    });
+    const remoteLog = runtime.getEnvironmentRuntime(41).remoteLog;
+    expect(remoteLog.lines[0].line).toBe("buffered");
+    expect(remoteLog.dropped).toBe(1);
+  });
+
+  it("touches and cancels a manual log view session through the dedicated IPC", async () => {
+    const runtime = useReleasePackageRuntime();
+    runtime.beginStart(41);
+    runtime.getEnvironmentRuntime(41).remoteLog.sessionId = "manual-1";
+    runtime.getEnvironmentRuntime(41).remoteLog.kind = "started";
+
+    await runtime.touchRemoteLogSession("manual-1");
+    expect(invokeMock).toHaveBeenCalledWith("tool:release-package:log-view-touch", {
+      sessionId: "manual-1",
+    });
+
+    await runtime.cancelRemoteLogSession("manual-1");
+    expect(invokeMock).toHaveBeenCalledWith("tool:release-package:log-view-cancel", {
+      sessionId: "manual-1",
+    });
+    expect(runtime.getEnvironmentRuntime(41).remoteLog.kind).toBe("stopped");
+  });
+
+  it("caps the in-memory remote log buffer at the documented limit", async () => {
+    listenMock.mockImplementation(
+      async (name: string, handler: (event: { payload: unknown }) => void) => {
+        listeners.set(name, handler);
+        return vi.fn();
+      },
+    );
+    const runtime = useReleasePackageRuntime();
+    await runtime.ensureListeners();
+    runtime.beginStart(41);
+    runtime.bindStartedRun("run-cap", 41);
+    emit("release-package://remote-log", {
+      sessionId: "run-cap",
+      runId: "run-cap",
+      environmentId: 41,
+      projectId: 7,
+      environment: "test",
+      kind: "started",
+    });
+    const limit = 5_000;
+    for (let index = 0; index < limit + 3; index += 1) {
+      emit("release-package://remote-log", {
+        sessionId: "run-cap",
+        runId: "run-cap",
+        environmentId: 41,
+        projectId: 7,
+        environment: "test",
+        kind: "line",
+        index,
+        stream: "stdout",
+        line: `line-${index}`,
+      });
+    }
+    expect(runtime.getEnvironmentRuntime(41).remoteLog.lines.length).toBe(limit);
+    expect(runtime.getEnvironmentRuntime(41).remoteLog.lines[0].line).toBe("line-3");
   });
 });

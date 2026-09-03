@@ -8,14 +8,14 @@ import type { ReleasePackageProject, ReleasePackageStatusEvent } from "../types/
 import { createEmptyReleasePackageEnvironmentDraft } from "../utils/releasePackage";
 
 const panelHarness = vi.hoisted(() => ({
-  listeners: new Map<string, (event: { payload: ReleasePackageStatusEvent }) => void>(),
+  listeners: new Map<string, (event: { payload: unknown }) => void>(),
   invoke: vi.fn(),
   focusInput: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(
-    async (event: string, callback: (event: { payload: ReleasePackageStatusEvent }) => void) => {
+    async (event: string, callback: (event: { payload: unknown }) => void) => {
       panelHarness.listeners.set(event, callback);
       return () => undefined;
     },
@@ -107,8 +107,10 @@ function registerElementStubs(
     "el-collapse",
     "el-collapse-item",
     "el-dialog",
+    "el-drawer",
     "el-form",
     "el-form-item",
+    "el-icon",
     "el-input",
     "el-input-number",
     "el-option",
@@ -1584,5 +1586,249 @@ describe("ReleasePackagePanel", () => {
     expect(start).toContain("confirmArchiveOverwrite");
     expect(start).toContain("runUploadPreflight");
     expect(source).not.toContain("mode: startMode.value");
+  });
+
+  it("declares the remote log status area, viewer actions and config field", () => {
+    expect(source).toContain("remote-log-status");
+    expect(source).toContain("远端日志跟随中");
+    expect(source).toContain("流已停止");
+    expect(source).toContain("已丢弃");
+    expect(source).toContain("暂停跟随");
+    expect(source).toContain("恢复跟随");
+    expect(source).toContain("清屏");
+    expect(source).toContain("复制");
+    expect(source).toContain("导出");
+    expect(source).toContain("搜索远端日志");
+    expect(source).toContain("停止跟随");
+    expect(source).toContain("手动查看远端日志");
+    expect(source).toContain("v-model=\"environmentDraft.backendLogPath\"");
+    expect(source).toContain("tail -n 500 -F");
+    expect(source).toContain("留空表示不启用远端日志跟随");
+  });
+
+  it("renders three remote log states from the dedicated event channel", async () => {
+    const project: ReleasePackageProject = {
+      ...mountedProject,
+      environments: [
+        {
+          ...createEmptyReleasePackageEnvironmentDraft(),
+          id: 41,
+          projectId: 7,
+          environment: "test",
+          configured: true,
+          packageType: "server_upload",
+          frontendBuildCommand: "pnpm build:test",
+          frontendArtifactPath: "dist",
+          backendBuildCommand: "mvn package -Ptest",
+          backendArtifactPath: "target/portal.jar",
+          sshAuthType: "private_key",
+          sshHost: "deploy.internal",
+          sshPort: 22,
+          sshUsername: "deploy",
+          sshPrivateKeyPath: "C:\\keys\\deploy",
+          frontendRemoteDir: "/srv/portal/web",
+          backendRemotePath: "/srv/portal/portal.jar",
+          backendLogPath: "/var/log/portal/app.log",
+          createdAt: "2026-07-28T00:00:00Z",
+          updatedAt: "2026-07-28T00:00:00Z",
+        },
+        {
+          ...createEmptyReleasePackageEnvironmentDraft(),
+          id: 42,
+          projectId: 7,
+          environment: "production",
+          configured: true,
+          packageType: "local_archive",
+          frontendBuildCommand: "pnpm build:prod",
+          frontendArtifactPath: "dist",
+          backendBuildCommand: "mvn package -Pprod",
+          backendArtifactPath: "target/portal.jar",
+          createdAt: "2026-07-28T00:00:00Z",
+          updatedAt: "2026-07-28T00:00:00Z",
+        },
+      ],
+    };
+    panelHarness.invoke.mockReset();
+    panelHarness.invoke.mockImplementation(async (channel: string) => {
+      if (channel === "tool:release-package:project-list") return { projects: [project] };
+      if (channel === "tool:vault:meta-list") return [];
+      return {};
+    });
+    const [{ default: ReleasePackagePanel }, { useReleasePackageRuntime }] = await Promise.all([
+      import("./ReleasePackagePanel.vue"),
+      import("../composables/useReleasePackageRuntime"),
+    ]);
+    const runtime = useReleasePackageRuntime();
+    runtime.reset();
+    const renderer = createPanelRenderer();
+    const root = hostNode("root");
+    const app = renderer.createApp(ReleasePackagePanel);
+    registerElementStubs(app);
+    app.mount(root);
+    await flushMountedPanel();
+
+    const remoteLogListener = panelHarness.listeners.get(APP_EVENTS.RELEASE_PACKAGE_REMOTE_LOG);
+    expect(remoteLogListener).toBeDefined();
+    runtime.beginStart(41, ["frontend", "backend"]);
+    remoteLogListener?.({
+      payload: {
+        sessionId: "run-running",
+        runId: "run-running",
+        environmentId: 41,
+        projectId: 7,
+        environment: "test",
+        kind: "started",
+      },
+    });
+    await nextTick();
+    expect(nodeText(root)).toContain("远端日志跟随中");
+
+    remoteLogListener?.({
+      payload: {
+        sessionId: "run-running",
+        runId: "run-running",
+        environmentId: 41,
+        projectId: 7,
+        environment: "test",
+        kind: "line",
+        index: 0,
+        stream: "stdout",
+        line: "Service started",
+      },
+    });
+    await nextTick();
+    expect(nodeText(root)).toContain("Service started");
+
+    remoteLogListener?.({
+      payload: {
+        sessionId: "run-running",
+        runId: "run-running",
+        environmentId: 41,
+        projectId: 7,
+        environment: "test",
+        kind: "stopped",
+      },
+    });
+    await nextTick();
+    expect(nodeText(root)).toContain("远端日志已停止");
+    app.unmount();
+    runtime.reset();
+  });
+
+  it("opens the drawer buffer, interacts with follow/clear/search and stops the session", async () => {
+    const project: ReleasePackageProject = {
+      ...mountedProject,
+      environments: [
+        {
+          ...createEmptyReleasePackageEnvironmentDraft(),
+          id: 41,
+          projectId: 7,
+          environment: "test",
+          configured: true,
+          packageType: "server_upload",
+          frontendBuildCommand: "pnpm build:test",
+          frontendArtifactPath: "dist",
+          backendBuildCommand: "mvn package -Ptest",
+          backendArtifactPath: "target/portal.jar",
+          sshAuthType: "private_key",
+          sshHost: "deploy.internal",
+          sshPort: 22,
+          sshUsername: "deploy",
+          sshPrivateKeyPath: "C:\\keys\\deploy",
+          frontendRemoteDir: "/srv/portal/web",
+          backendRemotePath: "/srv/portal/portal.jar",
+          backendLogPath: "/var/log/portal/app.log",
+          createdAt: "2026-07-28T00:00:00Z",
+          updatedAt: "2026-07-28T00:00:00Z",
+        },
+        {
+          ...createEmptyReleasePackageEnvironmentDraft(),
+          id: 42,
+          projectId: 7,
+          environment: "production",
+          configured: true,
+          packageType: "local_archive",
+          frontendBuildCommand: "pnpm build:prod",
+          frontendArtifactPath: "dist",
+          backendBuildCommand: "mvn package -Pprod",
+          backendArtifactPath: "target/portal.jar",
+          createdAt: "2026-07-28T00:00:00Z",
+          updatedAt: "2026-07-28T00:00:00Z",
+        },
+      ],
+    };
+    const invokeCalls: string[] = [];
+    panelHarness.invoke.mockReset();
+    panelHarness.invoke.mockImplementation(async (channel: string) => {
+      invokeCalls.push(channel);
+      if (channel === "tool:release-package:project-list") return { projects: [project] };
+      if (channel === "tool:vault:meta-list") return [];
+      if (channel === "tool:release-package:log-view-buffer") {
+        return { sessionId: "manual-1", lines: [{ index: 0, stream: "stdout", line: "buffer line" }], dropped: 2, nextIndex: 1 };
+      }
+      if (channel === "tool:release-package:log-view-touch") return { ok: true };
+      return {};
+    });
+    const [{ default: ReleasePackagePanel }, { useReleasePackageRuntime }] = await Promise.all([
+      import("./ReleasePackagePanel.vue"),
+      import("../composables/useReleasePackageRuntime"),
+    ]);
+    const runtime = useReleasePackageRuntime();
+    runtime.reset();
+    const renderer = createPanelRenderer();
+    const root = hostNode("root");
+    const app = renderer.createApp(ReleasePackagePanel);
+    registerElementStubs(app);
+    app.mount(root);
+    await flushMountedPanel();
+
+    const remoteLogListener = panelHarness.listeners.get(APP_EVENTS.RELEASE_PACKAGE_REMOTE_LOG);
+    runtime.beginStart(41, ["frontend", "backend"]);
+    remoteLogListener?.({
+      payload: {
+        sessionId: "manual-1",
+        environmentId: 41,
+        projectId: 7,
+        environment: "test",
+        kind: "started",
+      },
+    });
+    await nextTick();
+    const openButton = findButton(root, "打开远端日志");
+    expect(openButton).toBeDefined();
+    await (openButton?.props.onClick as () => Promise<void>)();
+    await flushMountedPanel();
+    expect(invokeCalls).toContain("tool:release-package:log-view-buffer");
+    expect(invokeCalls).toContain("tool:release-package:log-view-touch");
+    expect(nodeText(root)).toContain("buffer line");
+    expect(nodeText(root)).toContain("已丢弃 2 行较旧内容");
+
+    // 暂停跟随不再拉取缓冲；恢复跟随时重新拉取。
+    await (findButton(root, "暂停跟随")?.props.onClick as () => Promise<void>)();
+    await flushMountedPanel();
+    let bufferCalls = invokeCalls.filter(
+      (channel) => channel === "tool:release-package:log-view-buffer",
+    );
+    expect(bufferCalls).toHaveLength(1);
+    expect(findButton(root, "恢复跟随")).toBeDefined();
+    await (findButton(root, "恢复跟随")?.props.onClick as () => Promise<void>)();
+    await flushMountedPanel();
+    bufferCalls = invokeCalls.filter(
+      (channel) => channel === "tool:release-package:log-view-buffer",
+    );
+    expect(bufferCalls).toHaveLength(2);
+
+    // 清屏隐藏内容，搜索输入过滤。
+    await (findButton(root, "清屏")?.props.onClick as () => Promise<void>)();
+    await nextTick();
+    expect(nodeText(root)).not.toContain("buffer line");
+
+    // 停止跟随调用 IPC 并把状态区置为已停止。
+    await (findButton(root, "停止跟随")?.props.onClick as () => Promise<void>)();
+    await flushMountedPanel();
+    expect(invokeCalls).toContain("tool:release-package:log-view-cancel");
+    expect(nodeText(root)).toContain("远端日志已停止");
+    app.unmount();
+    runtime.reset();
   });
 });

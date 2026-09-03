@@ -14,8 +14,22 @@ import type {
   ReleasePackageCommandStatus,
   ReleasePackageUploadProgress,
   ReleasePackagePersistenceWarning,
+  ReleasePackageRemoteLogEvent,
+  ReleasePackageRemoteLogEventKind,
+  ReleasePackageRemoteLogLine,
 } from "../types/release-package";
 import { acceptReleasePackageEvent, appendReleasePackageLog } from "../utils/releasePackage";
+
+export const RELEASE_PACKAGE_REMOTE_LOG_BUFFER_LIMIT = 5_000;
+
+export interface ReleasePackageRemoteLogState {
+  sessionId: string;
+  runId: string | null;
+  kind: ReleasePackageRemoteLogEventKind;
+  lines: ReleasePackageRemoteLogLine[];
+  dropped: number;
+  error: string;
+}
 
 export interface ReleasePackageRuntimeState {
   activeRunId: string | null;
@@ -46,6 +60,7 @@ export interface ReleasePackageEnvironmentRuntime {
   uploadProgress: ReleasePackageUploadProgress;
   retryToken: string;
   persistenceWarning: ReleasePackagePersistenceWarning | null;
+  remoteLog: ReleasePackageRemoteLogState;
 }
 
 type MutableReleasePackageEnvironmentRuntime = {
@@ -129,6 +144,18 @@ function createEnvironmentRuntime(
     retryToken: "",
     commandRetryToken: "",
     persistenceWarning: null,
+    remoteLog: createEmptyRemoteLogState(),
+  };
+}
+
+function createEmptyRemoteLogState(): ReleasePackageRemoteLogState {
+  return {
+    sessionId: "",
+    runId: null,
+    kind: "stopped",
+    lines: [],
+    dropped: 0,
+    error: "",
   };
 }
 
@@ -204,6 +231,70 @@ function acceptPendingEvent(runId: string, environmentId: number): boolean {
   );
 }
 
+function appendRemoteLogLine(
+  current: ReleasePackageRemoteLogLine[],
+  entry: { index?: number; stream?: "stdout" | "stderr"; line?: string },
+): ReleasePackageRemoteLogLine[] {
+  if (entry.line === undefined || !entry.stream) return current;
+  const line: ReleasePackageRemoteLogLine = {
+    index: entry.index ?? current.length,
+    stream: entry.stream,
+    line: entry.line,
+  };
+  const next = [...current, line];
+  return next.length > RELEASE_PACKAGE_REMOTE_LOG_BUFFER_LIMIT
+    ? next.slice(next.length - RELEASE_PACKAGE_REMOTE_LOG_BUFFER_LIMIT)
+    : next;
+}
+
+function applyRemoteLogEvent(
+  event: ReleasePackageRemoteLogEvent,
+  runtime: MutableReleasePackageEnvironmentRuntime,
+): void {
+  const state = runtime.remoteLog;
+  if (event.sessionId !== state.sessionId && state.sessionId !== "") {
+    // 新会话（重试重绑/手动新会话）重新绑定缓冲；旧会话缓冲不再接收。
+    if (event.runId !== state.runId || event.kind === "started") {
+      state.sessionId = event.sessionId;
+      state.runId = event.runId ?? state.runId;
+      state.kind = event.kind === "started" ? "started" : state.kind;
+      if (event.kind === "started") {
+        state.lines = [];
+        state.dropped = 0;
+        state.error = "";
+      }
+    }
+  }
+  if (event.kind === "started") {
+    state.sessionId = event.sessionId;
+    state.runId = event.runId ?? null;
+    state.kind = "started";
+    state.lines = [];
+    state.dropped = 0;
+    state.error = "";
+    return;
+  }
+  if (event.kind === "line") {
+    state.kind = "started";
+    state.lines = appendRemoteLogLine(state.lines, event);
+    return;
+  }
+  if (event.kind === "dropped") {
+    state.dropped = event.dropped ?? state.dropped;
+    state.kind = "started";
+    return;
+  }
+  if (event.kind === "error") {
+    state.kind = "error";
+    state.error = event.error ?? "";
+    return;
+  }
+  if (event.kind === "stopped") {
+    state.kind = "stopped";
+    return;
+  }
+}
+
 function ensureListeners(): Promise<void> {
   if (!listenerPromise) {
     listenerPromise = Promise.all([
@@ -227,6 +318,13 @@ function ensureListeners(): Promise<void> {
         applyEnvironmentStatus(payload);
         reduceReleasePackageStatus(state, payload);
       }),
+      listen<ReleasePackageRemoteLogEvent>(
+        APP_EVENTS.RELEASE_PACKAGE_REMOTE_LOG,
+        ({ payload }) => {
+          const runtime = getMutableEnvironmentRuntime(payload.environmentId);
+          applyRemoteLogEvent(payload, runtime);
+        },
+      ),
     ]);
   }
   return listenerPromise.then(() => undefined);
@@ -293,6 +391,44 @@ async function cancel(): Promise<boolean> {
   }
 }
 
+async function fetchRemoteLogBuffer(sessionId: string): Promise<void> {
+  const result = (await invokeToolByChannel("tool:release-package:log-view-buffer", {
+    sessionId,
+  })) as {
+    lines: ReleasePackageRemoteLogLine[];
+    dropped: number;
+    nextIndex: number;
+  };
+  const holder = findRemoteLogHolder(sessionId);
+  if (!holder) return;
+  holder.remoteLog.lines = result.lines;
+  holder.remoteLog.dropped = result.dropped;
+}
+
+function findRemoteLogHolder(
+  sessionId: string,
+): MutableReleasePackageEnvironmentRuntime | null {
+  for (const runtime of environmentRuntimes.values()) {
+    if (runtime.remoteLog.sessionId === sessionId) return runtime;
+  }
+  return null;
+}
+
+async function touchRemoteLogSession(sessionId: string): Promise<void> {
+  await invokeToolByChannel("tool:release-package:log-view-touch", { sessionId });
+}
+
+async function cancelRemoteLogSession(sessionId: string): Promise<void> {
+  await invokeToolByChannel("tool:release-package:log-view-cancel", { sessionId });
+  const active = state.activeEnvironmentId;
+  if (active !== null) {
+    const runtime = getMutableEnvironmentRuntime(active);
+    if (runtime.remoteLog.sessionId === sessionId) {
+      runtime.remoteLog.kind = "stopped";
+    }
+  }
+}
+
 function reset(): void {
   Object.assign(state, createReleasePackageRuntimeState());
   environmentRuntimes.clear();
@@ -309,6 +445,9 @@ export function useReleasePackageRuntime() {
     abortStart,
     cancel,
     getEnvironmentRuntime,
+    fetchRemoteLogBuffer,
+    touchRemoteLogSession,
+    cancelRemoteLogSession,
     reset,
   };
 }

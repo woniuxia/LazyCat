@@ -42,6 +42,7 @@ export interface ReleasePackageUploadConfig {
   frontendRemoteDir: string;
   backendRemotePath: string;
   postUploadCommandTimeoutSeconds: number;
+  backendLogPath: string;
 }
 
 export interface ReleasePackageProjectDraft {
@@ -208,4 +209,48 @@ export interface ReleasePackageStatusEvent {
   currentPath?: string;
   retryToken?: string;
   persistenceWarning?: ReleasePackagePersistenceWarning;
+}
+
+export type ReleasePackageRemoteLogEventKind =
+  | "started"
+  | "line"
+  | "dropped"
+  | "stopped"
+  | "error";
+
+/** 远端日志事件：只观察，不参与部署成败；不持久化、不落入运行日志 lane。 */
+export interface ReleasePackageRemoteLogEvent {
+  sessionId: string;
+  runId?: string;
+  environmentId: number;
+  projectId: number;
+  environment: ReleasePackageEnvironmentKind;
+  kind: ReleasePackageRemoteLogEventKind;
+  index?: number;
+  stream?: "stdout" | "stderr";
+  line?: string;
+  dropped?: number;
+  error?: string;
+}
+
+export interface ReleasePackageRemoteLogLine {
+  index: number;
+  stream: "stdout" | "stderr";
+  line: string;
+}
+
+export interface ReleasePackageRemoteLogBufferResult {
+  sessionId: string;
+  lines: ReleasePackageRemoteLogLine[];
+  dropped: number;
+  nextIndex: number;
+}
+
+export interface ReleasePackageLogViewPreflightResult {
+  authToken: string;
+  expiresAt: string;
+}
+
+export interface ReleasePackageLogViewStartResult {
+  sessionId: string;
 }
