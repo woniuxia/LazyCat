@@ -32,7 +32,7 @@
     </div>
     <div class="editor-area">
       <div class="editor-column">
-        <div v-if="inputStats" class="column-stats" role="status">{{ statsText(inputStats) }}</div>
+        <div class="column-stats" role="status">{{ statsText(inputStats) }}</div>
         <MonacoPane
           v-if="inputMode === 'text'"
           ref="inputEditorRef"
@@ -51,9 +51,7 @@
         />
       </div>
       <div class="output-wrap">
-        <div v-if="outputStats" class="column-stats" role="status">
-          {{ statsText(outputStats) }}
-        </div>
+        <div class="column-stats" role="status">{{ statsText(outputStats) }}</div>
         <template v-if="outputMode === 'text' || !outputTreeAvailable">
           <MonacoPane
             ref="outputEditorRef"
@@ -209,7 +207,9 @@ watch(output, (text) => {
   outputStats.value = jsonTextStats(text);
 });
 
-function statsText(stats: JsonTextStats): string {
+/** 常驻统计栏文案:空/纯空白内容显示 0 行 · 0 B,避免统计栏随内容出现消失。 */
+function statsText(stats: JsonTextStats | null): string {
+  if (!stats) return "0 行 · 0 B";
   const parts = [`${stats.lines} 行`, formatBytes(stats.bytes)];
   if (stats.nodes !== null) parts.push(`${stats.nodes} 节点`);
   return parts.join(" · ");

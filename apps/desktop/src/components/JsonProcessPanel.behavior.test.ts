@@ -317,15 +317,18 @@ describe("JsonProcessPanel 解析失败定位", () => {
 });
 
 describe("JsonProcessPanel 体量统计", () => {
-  it("debounces input stats and shows node count only on parse success", async () => {
+  it("keeps the stats bar resident and debounces input stats", async () => {
     const root = mountPanel();
-    expect(root.querySelector(".editor-column .column-stats")).toBeNull();
+    // 常驻显示:初始为空内容时展示 0 行 · 0 B 占位
+    const placeholder = root.querySelector<HTMLElement>(".editor-column .column-stats");
+    expect(placeholder?.textContent).toBe("0 行 · 0 B");
 
     await setInput(root, '{"b":2,"a":1}');
-    expect(root.querySelector(".editor-column .column-stats")).toBeNull();
+    // 防抖期间保留上一帧统计(初始为空 → 仍为占位)
+    expect(root.querySelector(".editor-column .column-stats")?.textContent).toBe("0 行 · 0 B");
     await vi.advanceTimersByTimeAsync(299);
     await settle();
-    expect(root.querySelector(".editor-column .column-stats")).toBeNull();
+    expect(root.querySelector(".editor-column .column-stats")?.textContent).toBe("0 行 · 0 B");
     await vi.advanceTimersByTimeAsync(1);
     await settle();
 
@@ -344,11 +347,15 @@ describe("JsonProcessPanel 体量统计", () => {
 
     await setInput(root, "");
     await settle();
-    expect(root.querySelector(".editor-column .column-stats")).toBeNull();
+    // 清空内容后统计栏仍在,回到占位文案
+    const clearedStats = root.querySelector<HTMLElement>(".editor-column .column-stats");
+    expect(clearedStats?.textContent).toBe("0 行 · 0 B");
   });
 
   it("updates output stats immediately after a transformation", async () => {
     const root = mountPanel();
+    expect(root.querySelector(".output-wrap .column-stats")?.textContent).toBe("0 行 · 0 B");
+
     await setInput(root, '{"a":1}');
     await vi.advanceTimersByTimeAsync(300);
     await settle();
