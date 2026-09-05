@@ -17,7 +17,6 @@
 | UI、响应式、滚动、scoped CSS、Element Plus、Teleport、Dropdown、弹层      | [ui-and-styling.md](docs/experience/ui-and-styling.md)                       |
 | 数据字典、JSON、FTS、sort_key、关系、导入                                 | [data-dictionary.md](docs/experience/data-dictionary.md)                     |
 | Todo、提醒、eventAt、displayAt、逾期、周期系列                            | [todo.md](docs/experience/todo.md)                                           |
-| PM、甘特、看板、状态筛选、思源                                            | [pm.md](docs/experience/pm.md)                                               |
 | Spotlight、快捷键、浏览器身份、provider                                   | [spotlight-and-launcher.md](docs/experience/spotlight-and-launcher.md)       |
 | API Mock、访问链路、Cron、连通性                                          | [api-and-network-tools.md](docs/experience/api-and-network-tools.md)         |
 | 请求转发、预检、运行态、日志、恢复                                        | [request-forward.md](docs/experience/request-forward.md)                     |

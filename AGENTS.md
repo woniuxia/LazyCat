@@ -83,8 +83,7 @@ Project-specific routing for specs, tickets, diagnosis, implementation, and revi
 | 产品边界、架构、IPC、Tauri、SQLite 迁移、结构治理      | [architecture.md](docs/experience/architecture.md)                           |
 | UI、响应式、滚动、scoped CSS、Element Plus、Teleport   | [ui-and-styling.md](docs/experience/ui-and-styling.md)                       |
 | 数据字典                                               | [data-dictionary.md](docs/experience/data-dictionary.md)                     |
-| Todo、提醒、日期时间                                   | [todo.md](docs/experience/todo.md)                                           |
-| PM、甘特、思源                                         | [pm.md](docs/experience/pm.md)                                               |
+| Todo、提醒、日期时间                                    | [todo.md](docs/experience/todo.md)                                           |
 | Spotlight、快捷键、浏览器身份                          | [spotlight-and-launcher.md](docs/experience/spotlight-and-launcher.md)       |
 | API Mock、访问链路、Cron                               | [api-and-network-tools.md](docs/experience/api-and-network-tools.md)         |
 | 请求转发                                               | [request-forward.md](docs/experience/request-forward.md)                     |
