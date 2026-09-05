@@ -92,7 +92,7 @@ Project-specific routing for specs, tickets, diagnosis, implementation, and revi
 | Vault、Inbox                                           | [vault-and-inbox.md](docs/experience/vault-and-inbox.md)                     |
 | 离线手册、资源、本地预览                               | [manuals-and-resources.md](docs/experience/manuals-and-resources.md)         |
 | Agent 协作、只读边界、续作、交接、主动提交、规范、验证 | [engineering-workflow.md](docs/agents/engineering-workflow.md)              |
-| JSON 树、Base64、片段、番茄钟等                        | [other-tools.md](docs/experience/other-tools.md)                             |
+| JSON 树、Base64、片段等                            | [other-tools.md](docs/experience/other-tools.md)                             |
 
 完整索引和经验维护规则见 [process.md](process.md)。
 
