@@ -93,7 +93,7 @@ export const BUILTIN_KEYWORD_COMMANDS: KeywordCommandDescriptor[] = [
     id: "color",
     keyword: "color",
     name: "跳颜色工具",
-    description: "打开颜色转换工具并预填",
+    description: "打开取色与配色工具并预填",
     kind: "open-tool",
     origin: "builtin",
     toolId: "color",

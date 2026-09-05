@@ -1,6 +1,6 @@
 <template>
   <div class="color-panel">
-    <!-- Section 1: Color Picker + Format Inputs -->
+    <!-- Section 1: Color Picker + Smart Paste -->
     <div class="color-top-section">
       <div class="color-picker-area">
         <el-color-picker
@@ -20,6 +20,53 @@
           <span class="swatch-hex">{{ hexInput }}</span>
         </div>
       </div>
+      <div class="color-paste-area">
+        <div class="paste-title">智能粘贴</div>
+        <el-input
+          v-model="pasteInput"
+          placeholder="粘贴 #HEX、rgb()、hsl() 或数字元组"
+          clearable
+          :class="{ 'paste-error-input': pasteError }"
+          @keydown.enter="applyPaste"
+        >
+          <template #append>
+            <el-button @click="applyPaste">应用</el-button>
+          </template>
+        </el-input>
+        <div v-if="pasteError" class="paste-error">{{ pasteError }}</div>
+        <div v-else class="paste-hint">
+          支持 #RGB / #RRGGBB、rgb()/rgba()、hsl()/hsla() 与数字元组，alpha 值将被忽略
+        </div>
+      </div>
+    </div>
+
+    <!-- Section 2: Color Harmony (primary task) -->
+    <div class="color-section">
+      <div class="color-section-title">配色推荐</div>
+      <div v-for="scheme in harmonySchemes" :key="scheme.name" class="harmony-row">
+        <span class="harmony-label">{{ scheme.name }}</span>
+        <div class="harmony-swatches">
+          <el-tooltip v-for="(c, i) in scheme.colors" :key="i" :content="c" placement="top">
+            <div class="harmony-swatch" :style="{ background: c }" @click="applyColor(c)">
+              <span
+                class="harmony-swatch-copy"
+                title="复制 HEX"
+                @click.stop="copyText(c)"
+              >
+                <el-icon><CopyDocument /></el-icon>
+              </span>
+            </div>
+          </el-tooltip>
+        </div>
+        <el-button size="small" text @click="copyText(scheme.colors.join(', '))" title="复制全部"
+          >复制</el-button
+        >
+      </div>
+    </div>
+
+    <!-- Section 3: Format Inputs -->
+    <div class="color-section">
+      <div class="color-section-title">颜色格式</div>
       <div class="color-inputs">
         <div class="color-input-row">
           <span class="color-label">HEX</span>
@@ -37,25 +84,31 @@
           <el-input v-model="sInput" placeholder="S%" type="number" :min="0" :max="100" />
           <el-input v-model="lInput" placeholder="L%" type="number" :min="0" :max="100" />
         </div>
-        <div class="color-input-row color-multi">
-          <span class="color-label">HSV</span>
-          <el-input v-model="hvInput" placeholder="H" type="number" :min="0" :max="360" />
-          <el-input v-model="svInput" placeholder="S%" type="number" :min="0" :max="100" />
-          <el-input v-model="vvInput" placeholder="V%" type="number" :min="0" :max="100" />
-        </div>
-        <div class="color-input-row color-multi">
-          <span class="color-label">HWB</span>
-          <el-input v-model="hwbHInput" placeholder="H" type="number" :min="0" :max="360" />
-          <el-input v-model="hwbWInput" placeholder="W%" type="number" :min="0" :max="100" />
-          <el-input v-model="hwbBInput" placeholder="B%" type="number" :min="0" :max="100" />
-        </div>
-        <div class="color-input-row color-multi cmyk-row">
-          <span class="color-label">CMYK</span>
-          <el-input v-model="cmykC" placeholder="C%" type="number" :min="0" :max="100" />
-          <el-input v-model="cmykM" placeholder="M%" type="number" :min="0" :max="100" />
-          <el-input v-model="cmykY" placeholder="Y%" type="number" :min="0" :max="100" />
-          <el-input v-model="cmykK" placeholder="K%" type="number" :min="0" :max="100" />
-        </div>
+        <template v-if="showMoreFormats">
+          <div class="color-input-row color-multi">
+            <span class="color-label">HSV</span>
+            <el-input v-model="hvInput" placeholder="H" type="number" :min="0" :max="360" />
+            <el-input v-model="svInput" placeholder="S%" type="number" :min="0" :max="100" />
+            <el-input v-model="vvInput" placeholder="V%" type="number" :min="0" :max="100" />
+          </div>
+          <div class="color-input-row color-multi">
+            <span class="color-label">HWB</span>
+            <el-input v-model="hwbHInput" placeholder="H" type="number" :min="0" :max="360" />
+            <el-input v-model="hwbWInput" placeholder="W%" type="number" :min="0" :max="100" />
+            <el-input v-model="hwbBInput" placeholder="B%" type="number" :min="0" :max="100" />
+          </div>
+          <div class="color-input-row color-multi cmyk-row">
+            <span class="color-label">CMYK</span>
+            <el-input v-model="cmykC" placeholder="C%" type="number" :min="0" :max="100" />
+            <el-input v-model="cmykM" placeholder="M%" type="number" :min="0" :max="100" />
+            <el-input v-model="cmykY" placeholder="Y%" type="number" :min="0" :max="100" />
+            <el-input v-model="cmykK" placeholder="K%" type="number" :min="0" :max="100" />
+          </div>
+        </template>
+      </div>
+      <div class="more-formats-toggle" @click="showMoreFormats = !showMoreFormats">
+        {{ showMoreFormats ? "收起更多格式" : "更多格式" }}
+        <el-icon><component :is="showMoreFormats ? ArrowUp : ArrowDown" /></el-icon>
       </div>
     </div>
 
@@ -77,22 +130,6 @@
       <el-button size="small" @click="copyText(`cmyk(${cmykC}%, ${cmykM}%, ${cmykY}%, ${cmykK}%)`)"
         >CMYK</el-button
       >
-    </div>
-
-    <!-- Section 2: Color Harmony -->
-    <div class="color-section">
-      <div class="color-section-title">配色推荐</div>
-      <div v-for="scheme in harmonySchemes" :key="scheme.name" class="harmony-row">
-        <span class="harmony-label">{{ scheme.name }}</span>
-        <div class="harmony-swatches">
-          <el-tooltip v-for="(c, i) in scheme.colors" :key="i" :content="c" placement="top">
-            <div class="harmony-swatch" :style="{ background: c }" @click="applyColor(c)"></div>
-          </el-tooltip>
-        </div>
-        <el-button size="small" text @click="copyText(scheme.colors.join(', '))" title="复制全部"
-          >复制</el-button
-        >
-      </div>
     </div>
 
     <!-- Section 3: Preset Palettes -->
@@ -179,6 +216,22 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
+import { ArrowDown, ArrowUp, CopyDocument } from "@element-plus/icons-vue";
+import {
+  cmykToRgb,
+  hexToRgb,
+  hslToHex,
+  hslToRgb,
+  hsvToRgb,
+  hwbToRgb,
+  parseColorText,
+  relativeLuminance,
+  rgbToCmyk,
+  rgbToHex,
+  rgbToHsl,
+  rgbToHsv,
+  rgbToHwb,
+} from "../utils/color";
 
 // ─── State ───────────────────────────────────────────────
 
@@ -210,6 +263,13 @@ const cmykK = ref("0");
 
 // Picker
 const pickerColor = ref("#1890FF");
+
+// Smart paste
+const pasteInput = ref("");
+const pasteError = ref("");
+
+// More formats disclosure (session state within the tab)
+const showMoreFormats = ref(false);
 
 // Contrast
 const contrastFg = ref("#000000");
@@ -243,187 +303,6 @@ const quickPredefine = [
   "#000000",
   "#FFFFFF",
 ];
-
-// ─── Color Conversion Functions ──────────────────────────
-
-function hexToRgb(hex: string): [number, number, number] | null {
-  const clean = hex.replace("#", "");
-  // support 3-char shorthand: #F0A -> #FF00AA
-  if (/^[0-9a-f]{3}$/i.test(clean)) {
-    return [
-      parseInt(clean[0] + clean[0], 16),
-      parseInt(clean[1] + clean[1], 16),
-      parseInt(clean[2] + clean[2], 16),
-    ];
-  }
-  const m = clean.match(/^([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
-  if (!m) return null;
-  return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)];
-}
-
-function rgbToHex(r: number, g: number, b: number): string {
-  return (
-    "#" +
-    [r, g, b]
-      .map((v) =>
-        Math.max(0, Math.min(255, Math.round(v)))
-          .toString(16)
-          .padStart(2, "0"),
-      )
-      .join("")
-      .toUpperCase()
-  );
-}
-
-function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
-  r /= 255;
-  g /= 255;
-  b /= 255;
-  const max = Math.max(r, g, b),
-    min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-  if (max === min) return [0, 0, Math.round(l * 100)];
-  const d = max - min;
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h: number;
-  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-  else if (max === g) h = ((b - r) / d + 2) / 6;
-  else h = ((r - g) / d + 4) / 6;
-  return [Math.round(h * 360), Math.round(s * 100), Math.round(l * 100)];
-}
-
-function hslToRgb(h: number, s: number, l: number): [number, number, number] {
-  h /= 360;
-  s /= 100;
-  l /= 100;
-  if (s === 0) {
-    const v = Math.round(l * 255);
-    return [v, v, v];
-  }
-  const hue2rgb = (p: number, q: number, t: number) => {
-    if (t < 0) t += 1;
-    if (t > 1) t -= 1;
-    if (t < 1 / 6) return p + (q - p) * 6 * t;
-    if (t < 1 / 2) return q;
-    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-    return p;
-  };
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-  return [
-    Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
-    Math.round(hue2rgb(p, q, h) * 255),
-    Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
-  ];
-}
-
-function rgbToHsv(r: number, g: number, b: number): [number, number, number] {
-  r /= 255;
-  g /= 255;
-  b /= 255;
-  const max = Math.max(r, g, b),
-    min = Math.min(r, g, b);
-  const d = max - min;
-  const v = max;
-  const s = max === 0 ? 0 : d / max;
-  let h = 0;
-  if (max !== min) {
-    if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-    else if (max === g) h = ((b - r) / d + 2) / 6;
-    else h = ((r - g) / d + 4) / 6;
-  }
-  return [Math.round(h * 360), Math.round(s * 100), Math.round(v * 100)];
-}
-
-function hsvToRgb(h: number, s: number, v: number): [number, number, number] {
-  h /= 360;
-  s /= 100;
-  v /= 100;
-  const i = Math.floor(h * 6);
-  const f = h * 6 - i;
-  const p = v * (1 - s);
-  const q = v * (1 - f * s);
-  const t = v * (1 - (1 - f) * s);
-  let r = 0,
-    g = 0,
-    b = 0;
-  switch (i % 6) {
-    case 0:
-      r = v;
-      g = t;
-      b = p;
-      break;
-    case 1:
-      r = q;
-      g = v;
-      b = p;
-      break;
-    case 2:
-      r = p;
-      g = v;
-      b = t;
-      break;
-    case 3:
-      r = p;
-      g = q;
-      b = v;
-      break;
-    case 4:
-      r = t;
-      g = p;
-      b = v;
-      break;
-    case 5:
-      r = v;
-      g = p;
-      b = q;
-      break;
-  }
-  return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
-}
-
-function rgbToHwb(r: number, g: number, b: number): [number, number, number] {
-  const [h] = rgbToHsv(r, g, b);
-  const w = Math.min(r, g, b) / 255;
-  const bl = 1 - Math.max(r, g, b) / 255;
-  return [h, Math.round(w * 100), Math.round(bl * 100)];
-}
-
-function hwbToRgb(h: number, w: number, b: number): [number, number, number] {
-  w /= 100;
-  b /= 100;
-  if (w + b >= 1) {
-    const gray = Math.round((w / (w + b)) * 255);
-    return [gray, gray, gray];
-  }
-  const [r0, g0, b0] = hslToRgb(h, 100, 50);
-  const f = (v: number) => Math.round((v / 255) * (1 - w - b) * 255 + w * 255);
-  return [f(r0), f(g0), f(b0)];
-}
-
-function rgbToCmyk(r: number, g: number, b: number): [number, number, number, number] {
-  const r1 = r / 255,
-    g1 = g / 255,
-    b1 = b / 255;
-  const k = 1 - Math.max(r1, g1, b1);
-  if (k === 1) return [0, 0, 0, 100];
-  const c = (1 - r1 - k) / (1 - k);
-  const m = (1 - g1 - k) / (1 - k);
-  const y = (1 - b1 - k) / (1 - k);
-  return [Math.round(c * 100), Math.round(m * 100), Math.round(y * 100), Math.round(k * 100)];
-}
-
-function cmykToRgb(c: number, m: number, y: number, k: number): [number, number, number] {
-  c /= 100;
-  m /= 100;
-  y /= 100;
-  k /= 100;
-  return [
-    Math.round(255 * (1 - c) * (1 - k)),
-    Math.round(255 * (1 - m) * (1 - k)),
-    Math.round(255 * (1 - y) * (1 - k)),
-  ];
-}
 
 // ─── Sync: Update all formats from RGB ───────────────────
 
@@ -542,15 +421,35 @@ watch([cmykC, cmykM, cmykY, cmykK], ([c, m, y, k]) => {
 
 // ─── Picker handlers ─────────────────────────────────────
 
+function applyRgb(r: number, g: number, b: number) {
+  updating = true;
+  syncFromRgb(r, g, b);
+  updating = false;
+}
+
 function applyHex(hex: string) {
   // Normalize: strip alpha suffix if present (#RRGGBBAA -> #RRGGBB)
   if (hex.length === 9 && hex.startsWith("#")) hex = hex.slice(0, 7);
   const rgb = hexToRgb(hex);
   if (!rgb) return;
-  updating = true;
-  syncFromRgb(...rgb);
-  updating = false;
+  applyRgb(...rgb);
 }
+
+// ─── Smart paste ─────────────────────────────────────────
+
+function applyPaste() {
+  const result = parseColorText(pasteInput.value);
+  if (!result.ok) {
+    pasteError.value = result.reason;
+    return;
+  }
+  pasteError.value = "";
+  applyRgb(...result.rgb);
+}
+
+watch(pasteInput, () => {
+  if (pasteError.value) pasteError.value = "";
+});
 
 // Fires in real-time while user drags in the picker panel
 function onPickerDrag(val: string | null) {
@@ -590,12 +489,6 @@ function applyColor(hex: string) {
 
 // ─── Color Harmony ───────────────────────────────────────
 
-function hslHex(h: number, s: number, l: number): string {
-  h = ((h % 360) + 360) % 360;
-  const [r, g, b] = hslToRgb(h, s, l);
-  return rgbToHex(r, g, b);
-}
-
 const harmonySchemes = computed(() => {
   const h = parseInt(hInput.value) || 0;
   const s = parseInt(sInput.value) || 0;
@@ -603,56 +496,66 @@ const harmonySchemes = computed(() => {
   return [
     {
       name: "互补色",
-      colors: [hslHex(h, s, l), hslHex(h + 180, s, l)],
+      colors: [hslToHex(h, s, l), hslToHex(h + 180, s, l)],
     },
     {
       name: "类似色",
-      colors: [hslHex(h - 30, s, l), hslHex(h, s, l), hslHex(h + 30, s, l)],
+      colors: [hslToHex(h - 30, s, l), hslToHex(h, s, l), hslToHex(h + 30, s, l)],
     },
     {
       name: "三角色",
-      colors: [hslHex(h, s, l), hslHex(h + 120, s, l), hslHex(h + 240, s, l)],
+      colors: [hslToHex(h, s, l), hslToHex(h + 120, s, l), hslToHex(h + 240, s, l)],
     },
     {
       name: "分裂互补",
-      colors: [hslHex(h, s, l), hslHex(h + 150, s, l), hslHex(h + 210, s, l)],
+      colors: [hslToHex(h, s, l), hslToHex(h + 150, s, l), hslToHex(h + 210, s, l)],
     },
     {
       name: "矩形配色",
-      colors: [hslHex(h, s, l), hslHex(h + 60, s, l), hslHex(h + 180, s, l), hslHex(h + 240, s, l)],
+      colors: [
+        hslToHex(h, s, l),
+        hslToHex(h + 60, s, l),
+        hslToHex(h + 180, s, l),
+        hslToHex(h + 240, s, l),
+      ],
     },
     {
       name: "正方配色",
-      colors: [hslHex(h, s, l), hslHex(h + 90, s, l), hslHex(h + 180, s, l), hslHex(h + 270, s, l)],
+      colors: [
+        hslToHex(h, s, l),
+        hslToHex(h + 90, s, l),
+        hslToHex(h + 180, s, l),
+        hslToHex(h + 270, s, l),
+      ],
     },
     {
       name: "单色系",
       colors: [
-        hslHex(h, s, Math.max(l - 30, 5)),
-        hslHex(h, s, Math.max(l - 15, 10)),
-        hslHex(h, s, l),
-        hslHex(h, s, Math.min(l + 15, 90)),
-        hslHex(h, s, Math.min(l + 30, 95)),
+        hslToHex(h, s, Math.max(l - 30, 5)),
+        hslToHex(h, s, Math.max(l - 15, 10)),
+        hslToHex(h, s, l),
+        hslToHex(h, s, Math.min(l + 15, 90)),
+        hslToHex(h, s, Math.min(l + 30, 95)),
       ],
     },
     {
       name: "暖色渐变",
       colors: [
-        hslHex(h, s, l),
-        hslHex(h + 15, Math.min(s + 10, 100), l),
-        hslHex(h + 30, Math.min(s + 20, 100), l),
-        hslHex(h + 45, Math.min(s + 10, 100), l),
-        hslHex(h + 60, s, l),
+        hslToHex(h, s, l),
+        hslToHex(h + 15, Math.min(s + 10, 100), l),
+        hslToHex(h + 30, Math.min(s + 20, 100), l),
+        hslToHex(h + 45, Math.min(s + 10, 100), l),
+        hslToHex(h + 60, s, l),
       ],
     },
     {
       name: "饱和度梯度",
       colors: [
-        hslHex(h, Math.max(s - 40, 0), l),
-        hslHex(h, Math.max(s - 20, 0), l),
-        hslHex(h, s, l),
-        hslHex(h, Math.min(s + 10, 100), Math.max(l - 10, 10)),
-        hslHex(h, Math.min(s + 20, 100), Math.max(l - 20, 10)),
+        hslToHex(h, Math.max(s - 40, 0), l),
+        hslToHex(h, Math.max(s - 20, 0), l),
+        hslToHex(h, s, l),
+        hslToHex(h, Math.min(s + 10, 100), Math.max(l - 10, 10)),
+        hslToHex(h, Math.min(s + 20, 100), Math.max(l - 20, 10)),
       ],
     },
   ];
@@ -896,16 +799,6 @@ const currentPalette = computed(() => {
 
 // ─── WCAG Contrast ───────────────────────────────────────
 
-function relativeLuminance(hex: string): number {
-  const rgb = hexToRgb(hex);
-  if (!rgb) return 0;
-  const [r, g, b] = rgb.map((v) => {
-    const s = v / 255;
-    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
 const contrastRatio = computed(() => {
   const l1 = relativeLuminance(contrastFg.value);
   const l2 = relativeLuminance(contrastBg.value);
@@ -937,11 +830,12 @@ async function copyText(text: string) {
   gap: 20px;
 }
 
-/* ─── Top Section: Picker + Inputs ─── */
+/* ─── Top Section: Picker + Smart Paste ─── */
 .color-top-section {
   display: flex;
   gap: 20px;
   align-items: flex-start;
+  flex-wrap: wrap;
 }
 
 .color-picker-area {
@@ -984,6 +878,34 @@ async function copyText(text: string) {
   color: #fff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
   pointer-events: none;
+}
+
+.color-paste-area {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.paste-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lc-text-secondary);
+}
+
+.paste-error {
+  font-size: 12px;
+  color: var(--lc-danger);
+}
+
+.paste-hint {
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+
+.paste-error-input :deep(.el-input__wrapper) {
+  box-shadow: 0 0 0 1px var(--lc-danger) inset;
 }
 
 .color-inputs {
@@ -1105,6 +1027,7 @@ async function copyText(text: string) {
   border-radius: 4px;
   border: 1px solid var(--lc-border);
   cursor: pointer;
+  position: relative;
   transition:
     transform 0.15s ease,
     box-shadow 0.15s ease;
@@ -1113,6 +1036,47 @@ async function copyText(text: string) {
 .harmony-swatch:hover {
   transform: scale(1.08);
   box-shadow: var(--lc-shadow-md);
+}
+
+.harmony-swatch-copy {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.35);
+  opacity: 0.9;
+}
+
+.harmony-swatch:hover .harmony-swatch-copy {
+  display: inline-flex;
+}
+
+.harmony-swatch-copy:hover {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+/* ─── More formats disclosure ─── */
+.more-formats-toggle {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--lc-text-muted);
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--lc-duration) var(--lc-ease);
+}
+
+.more-formats-toggle:hover {
+  color: var(--lc-accent-light);
 }
 
 /* ─── Palette ─── */

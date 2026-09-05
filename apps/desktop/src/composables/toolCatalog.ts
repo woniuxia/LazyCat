@@ -92,7 +92,7 @@ const SIDEBAR_ITEMS: SidebarItem[] = [
         { id: "mybatis-helper", name: "MyBatis 助手", desc: "动态 SQL 渲染与占位符展开" },
         { id: "maven", name: "Maven 定位", desc: "本地 Maven 仓库 Jar 包定位与版本查询" },
         { id: "base-converter", name: "进制转换", desc: "二/八/十/十六进制转换" },
-        { id: "color", name: "颜色转换", desc: "颜色格式互转与对比度检查" },
+        { id: "color", name: "取色与配色", desc: "取色配色、智能粘贴与颜色格式互转" },
         { id: "escape-unescape", name: "转义/反转义", desc: "JSON/HTML/SQL/JS 字符串转义与反转义" },
         { id: "text-process", name: "文本处理", desc: "文本清洗、过滤提取与结果统计" },
         {
