@@ -19,10 +19,6 @@ describe("TodoPanel quick add wiring", () => {
     expect(source).toMatch(
       /typeId:\s*filterType\.value === null\s*\?\s*null\s*:\s*\(?types\.value\.find\(\(t\) => t\.name === filterType\.value\)\?\.id\s*\?\?\s*null\)?/,
     );
-    // 仅具体项目 id 才继承，"none"/null 不继承
-    expect(source).toContain(
-      'projectId: typeof filterProjectId.value === "number" ? filterProjectId.value : null',
-    );
     expect(source).toContain('priorityDefault: filterPriority.value ?? "P2"');
   });
 

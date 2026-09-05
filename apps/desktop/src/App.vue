@@ -316,11 +316,6 @@ async function handleHotkeyNavigate(intent: HotkeyNavigationIntent): Promise<voi
     } else {
       navigationHandoff.requestCombination(intent.focus.target.combinationId);
     }
-  } else if (intent.focus?.kind === "pm") {
-    const { usePmNavigation } = await import("./composables/usePmNavigation");
-    const { hasView } = await import("./composables/pmViewRegistry");
-    const viewId = intent.focus.view && hasView(intent.focus.view) ? intent.focus.view : undefined;
-    usePmNavigation().requestFocus(intent.focus.itemId, intent.focus.projectId, viewId);
   } else if (intent.focus?.kind === "todo") {
     const { useTodoNavigation } = await import("./composables/useTodoNavigation");
     useTodoNavigation().requestFocus(intent.focus.itemId);

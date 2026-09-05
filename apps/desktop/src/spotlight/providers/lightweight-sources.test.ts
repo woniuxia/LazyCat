@@ -11,7 +11,6 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { launcherProvider } from "./launcher";
-import { pmProvider } from "./pm";
 import { todoProvider } from "./todo";
 
 beforeEach(() => {
@@ -156,41 +155,7 @@ describe("Spotlight lightweight provider sources", () => {
     });
   });
 
-  it("uses the PM projection project name without a second project request", async () => {
-    invokeToolByChannel.mockResolvedValue([
-      {
-        id: 11,
-        projectId: 2,
-        projectName: "桌面端",
-        title: "优化 Spotlight",
-        status: "in_progress",
-        priority: "P1",
-        pinned: false,
-        tags: ["搜索", "性能"],
-      },
-    ]);
-
-    const items = await pmProvider.prefetch();
-
-    expect(invokeToolByChannel).toHaveBeenCalledTimes(1);
-    expect(invokeToolByChannel).toHaveBeenCalledWith("tool:pm:spotlight-list", {});
-    expect(items[0]).toMatchObject({
-      itemId: "11",
-      title: "优化 Spotlight",
-      subtitle: "桌面端",
-      payload: { projectId: 2, projectName: "桌面端" },
-      ranking: {
-        usageRef: {
-          resourceType: "pm-item",
-          resourceId: "11",
-          actions: ["open"],
-        },
-      },
-    });
-    expect(items[0].searchFields.some((field) => field.text === "搜索 性能")).toBe(true);
-  });
-
-  it("records Todo and PM opens only after navigation succeeds", async () => {
+  it("records Todo opens only after navigation succeeds", async () => {
     invoke.mockResolvedValue(undefined);
     invokeToolByChannel.mockResolvedValue({ ok: true });
     const todoItem = {
@@ -200,19 +165,10 @@ describe("Spotlight lightweight provider sources", () => {
       searchFields: [],
       payload: { todoId: 3 },
     };
-    const pmItem = {
-      providerId: "pm" as const,
-      itemId: "11",
-      title: "优化 Spotlight",
-      searchFields: [],
-      payload: { pmId: 11, projectId: 2 },
-    };
 
     await todoProvider.defaultAction(todoItem, {} as never);
-    await pmProvider.defaultAction(pmItem, {} as never);
 
     expect(invokeToolByChannel).toHaveBeenNthCalledWith(1, "tool:todo:item-record-open", { id: 3 });
-    expect(invokeToolByChannel).toHaveBeenNthCalledWith(2, "tool:pm:item-record-open", { id: 11 });
     expect(invoke.mock.invocationCallOrder[0]).toBeLessThan(
       invokeToolByChannel.mock.invocationCallOrder[0],
     );

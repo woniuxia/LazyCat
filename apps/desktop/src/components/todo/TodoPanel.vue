@@ -32,16 +32,6 @@
             </el-radio-group>
           </div>
           <div class="toolbar-right">
-            <el-select
-              v-model="filterProjectId"
-              size="default"
-              placeholder="全部项目"
-              clearable
-              style="width: 140px"
-            >
-              <el-option label="未归项目" value="none" />
-              <el-option v-for="p in projectOptions" :key="p.id" :label="p.name" :value="p.id" />
-            </el-select>
             <el-input
               v-model.trim="itemKeyword"
               clearable
@@ -174,23 +164,6 @@
                         :style="{ backgroundColor: row.typeColor || '#909399' }"
                       />
                       {{ row.typeName }}
-                    </span>
-                    <span v-if="row.projectName" class="meta-chip meta-project">
-                      <span
-                        class="color-dot-sm"
-                        :style="{ backgroundColor: row.projectColor || '#909399' }"
-                      />
-                      {{ row.projectName }}
-                    </span>
-                    <span
-                      v-if="row.pmItemId && row.pmItemTitle"
-                      class="meta-chip meta-pm-link"
-                      @click.stop="navigateToPmItem(row.pmItemId!, row.pmItemProjectId ?? null)"
-                    >
-                      <el-tag size="small" effect="plain" :style="pmItemTagStyle(row.pmItemStatus)">
-                        {{ pmStatusLabel(row.pmItemStatus) }}
-                      </el-tag>
-                      {{ row.pmItemTitle }}
                     </span>
                     <span v-if="row.assignees.length > 0" class="meta-chip meta-assignee">
                       <el-icon :size="12"><User /></el-icon>
@@ -371,11 +344,8 @@
               :draft="itemDraft"
               :selected-item="selectedItem"
               :show-more-fields="showMoreFields"
-              :pm-link-item-id="todoPmLinkItemId"
               :sorted-types="sortedTypes"
               :assignees="assignees"
-              :project-options="projectOptions"
-              :pm-candidates="todoPmCandidates"
               :priority-options="priorityOptions"
               :reminder-preset-options="reminderPresetOptions"
               :repeat-preset-options="repeatPresetOptions"
@@ -388,11 +358,6 @@
               :action-targets="actionTargets"
               @title-enter="onTitleEnter"
               @toggle-more-fields="showMoreFields = !showMoreFields"
-              @pm-select-change="handlePmSelectChange"
-              @pm-project-change="handlePmProjectChange"
-              @pm-create="handlePmCreate"
-              @pm-search="handlePmSearch"
-              @navigate-to-pm="navigateToPmItem"
               @event-date-change="
                 (v) => {
                   if (!v) clearEventSchedule();
@@ -436,7 +401,6 @@
               @delete="deleteItem"
               @copy-title="copyTitle"
               @open-link="openLink"
-              @navigate-to-pm="navigateToPmItem"
               @dispatch-action="handleDispatchAction"
             />
           </template>
@@ -457,32 +421,6 @@
       :assignees="assignees"
       @refresh="onBasicsChanged"
     />
-
-    <el-dialog
-      v-model="pmCreateDialogVisible"
-      title="新建工作项"
-      width="420px"
-      @closed="onPmCreateClosed"
-    >
-      <el-form>
-        <el-form-item v-if="!itemDraft.projectId" label="所属项目">
-          <el-select v-model="pmCreateProjectId" placeholder="请选择项目" style="width: 100%">
-            <el-option v-for="p in projectOptions" :key="p.id" :label="p.name" :value="p.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="标题">
-          <el-input
-            v-model.trim="pmCreateTitle"
-            placeholder="请输入工作项标题"
-            @keyup.enter="onPmCreateConfirm"
-          />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="pmCreateDialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="onPmCreateConfirm">创建并关联</el-button>
-      </template>
-    </el-dialog>
 
     <TodoContextMenu
       :visible="todoContextMenu.visible && !!todoContextMenuItem"
@@ -531,12 +469,10 @@ import type {
   TodoType,
 } from "../../types";
 import { useTabs } from "../../composables/useTabs";
-import { usePmNavigation } from "../../composables/usePmNavigation";
 import { useTodoNavigation } from "../../composables/useTodoNavigation";
 import { useTodoItemFilters } from "../../composables/useTodoItemFilters";
 import { useTodoScheduleFields } from "../../composables/useTodoScheduleFields";
 import { useTodoCrudActions } from "../../composables/useTodoCrudActions";
-import { useTodoPmLink } from "../../composables/useTodoPmLink";
 import { useTodoDetailState } from "../../composables/useTodoDetailState";
 import { useTodoActionBinding } from "../../composables/useTodoActionBinding";
 import type { QuickAddContext } from "../../utils/todoQuickAdd";
@@ -566,8 +502,6 @@ type DetailMode = "empty" | "view" | "edit" | "create";
 const items = ref<TodoItem[]>([]);
 const types = ref<TodoType[]>([]);
 const assignees = ref<TodoAssignee[]>([]);
-const projectOptions = ref<{ id: number; name: string; color: string }[]>([]);
-const filterProjectId = ref<number | string | null>(null);
 const showMoreFields = ref(false);
 const itemKeyword = ref("");
 const todoDetailEditRef = ref<{
@@ -601,7 +535,6 @@ const todoContextMenu = reactive({
 let reminderUnlisten: UnlistenFn | null = null;
 const { watchPendingToolInput } = useClipboardSuggestion();
 const { openTab } = useTabs();
-const { requestFocus: requestPmFocus } = usePmNavigation();
 const { consumeFocus: consumeTodoFocus } = useTodoNavigation();
 
 function normalizePendingText(text: string): string {
@@ -719,11 +652,6 @@ const itemDraft = reactive({
     weekdays: [1, 2, 3, 4, 5] as number[],
     dayOfMonth: 1,
   },
-  projectId: null as number | null,
-  pmItemId: null as number | null,
-  pmItemTitle: null as string | null,
-  pmItemProjectId: null as number | null,
-  pmItemStatus: null as string | null,
   actionType: null as string | null,
   actionTargetId: null as string | null,
 });
@@ -807,7 +735,6 @@ const quickAddContext = computed<QuickAddContext>(() => ({
     filterType.value === null
       ? null
       : (types.value.find((t) => t.name === filterType.value)?.id ?? null),
-  projectId: typeof filterProjectId.value === "number" ? filterProjectId.value : null,
   priorityDefault: filterPriority.value ?? "P2",
 }));
 
@@ -1003,7 +930,6 @@ const {
   loadTypes,
   loadAssignees,
   loadItems,
-  loadProjects,
   submitItemChanges,
   changeItemStatus,
   toggleItemPin,
@@ -1015,8 +941,6 @@ const {
   items,
   types,
   assignees,
-  projectOptions,
-  filterProjectId,
   itemDraft,
   itemDialogMode,
   todoDetailEditRef,
@@ -1029,34 +953,6 @@ const {
   buildRulePayload,
   buildEndValue,
   isAvailableActionTarget: isAvailableTarget,
-});
-
-const {
-  todoPmLinkItemId,
-  todoPmCandidates,
-  skipProjectWatch,
-  todoLinkedPmItem,
-  pmCreateDialogVisible,
-  pmCreateTitle,
-  pmCreateProjectId,
-  pmStatusLabel,
-  loadTodoPmCandidates,
-  onPmCreateConfirm,
-  onPmCreateClosed,
-  handlePmSelectChange,
-  handlePmProjectChange,
-  handlePmCreate,
-  handlePmSearch,
-  navigateToPmItem,
-  pmItemTagStyle,
-} = useTodoPmLink({
-  itemDraft,
-  itemDialogMode,
-  selectedItemId,
-  submitItemChanges,
-  loadItems,
-  requestPmFocus,
-  openTab,
 });
 
 const {
@@ -1087,11 +983,6 @@ const {
   lastReminderPresetSelection,
   defaultReminderPresets,
   todoDetailEditRef,
-  todoPmLinkItemId,
-  todoPmCandidates,
-  todoLinkedPmItem,
-  skipProjectWatch,
-  loadTodoPmCandidates,
   submitItemChanges,
   syncSimpleDraftFromRule,
   itemKindOf,
@@ -1143,8 +1034,6 @@ async function saveItem() {
   finalizeDetailAfterSave(result.id);
 }
 
-watch(filterProjectId, () => loadItems());
-
 watch(viewMode, () => {
   closeTodoContextMenu();
 });
@@ -1180,7 +1069,7 @@ watch(pendingTodoCreate, (v) => {
 });
 
 onMounted(async () => {
-  await Promise.all([loadTypes(), loadAssignees(), loadItems(), loadProjects(), loadDefinitions()]);
+  await Promise.all([loadTypes(), loadAssignees(), loadItems(), loadDefinitions()]);
   initialLoading.value = false;
   const focus = consumeTodoFocus();
   if (focus) {
@@ -1484,18 +1373,6 @@ onBeforeUnmount(() => {
 .meta-chip.is-overdue {
   color: var(--lc-danger);
   font-weight: 600;
-}
-.meta-pm-link {
-  cursor: pointer;
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.meta-pm-link:hover {
-  opacity: 0.8;
-}
-.meta-pm-link .el-tag {
-  flex-shrink: 0;
 }
 .color-dot-sm {
   display: inline-block;

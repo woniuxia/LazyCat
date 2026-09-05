@@ -83,9 +83,6 @@ importers:
       element-plus:
         specifier: ^2.14.3
         version: 2.14.3(vue@3.5.40(typescript@6.0.3))
-      frappe-gantt:
-        specifier: ^1.2.2
-        version: 1.2.2
       highlight.js:
         specifier: ^11.12.0
         version: 11.12.0
@@ -1212,9 +1209,6 @@ packages:
 
   flatted@3.4.4:
     resolution: {integrity: sha512-5+ybhBZANEJxaH3X5evAFatUxLfEHSr7n6kYJ+1Qd0mUqr4eu9gIf6GDbWHf8RJijHrjjO8G+la14SlL2SeS1Q==}
-
-  frappe-gantt@1.2.2:
-    resolution: {integrity: sha512-1+uPNRa92LBIeKiZCVhJMiGIifJk5ONaoerXI8eBREXWRZGGoTJR5ATpMpsnAQcyBA6Gnq5wIht4eL+e4eHMBA==}
 
   fsevents@2.3.2:
     resolution: {integrity: sha512-xiqMQR4xAeHTuB9uWm+fFRcIOgKBMiOBP+eXiyT7jsgVCq1bkVygt00oASowB7EdtpOHaaPgKt812P9ab+DDKA==}
@@ -2918,8 +2912,6 @@ snapshots:
       keyv: 4.5.4
 
   flatted@3.4.4: {}
-
-  frappe-gantt@1.2.2: {}
 
   fsevents@2.3.2:
     optional: true

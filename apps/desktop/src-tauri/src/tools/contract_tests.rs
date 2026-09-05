@@ -1,4 +1,4 @@
-use super::{supported_actions, PM_WIDGET_REFRESH_ACTIONS, TODO_WIDGET_REFRESH_ACTIONS};
+use super::{supported_actions, TODO_WIDGET_REFRESH_ACTIONS};
 use crate::events;
 use regex::Regex;
 use std::collections::HashSet;
@@ -46,7 +46,6 @@ const DOMAINS: &[&str] = &[
     "launcher",
     "todo",
     "usage",
-    "pm",
     "pomodoro",
     "maven",
     "inbox",
@@ -167,14 +166,6 @@ fn rust_events_are_declared_on_frontend() {
 
 #[test]
 fn widget_refresh_whitelists_are_supported_actions() {
-    let pm_actions = supported_actions("pm").expect("pm supported actions");
-    for action in PM_WIDGET_REFRESH_ACTIONS {
-        assert!(
-            pm_actions.contains(action),
-            "PM 挂件刷新白名单 action 未被 pm 支持：{action}。{SYNC_GUIDE}"
-        );
-    }
-
     let todo_actions = supported_actions("todo").expect("todo supported actions");
     for action in TODO_WIDGET_REFRESH_ACTIONS {
         assert!(

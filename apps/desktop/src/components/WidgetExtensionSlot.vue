@@ -43,22 +43,20 @@ defineEmits<{
   (e: "action", payload: { kind: string; [key: string]: unknown }): void;
 }>();
 
-const fixedIds = computed(() => new Set(props.fixedToolIds ?? ["pm", "todo", "inbox"]));
+const fixedIds = computed(() => new Set(props.fixedToolIds ?? ["todo", "inbox"]));
 
 const LABEL_MAP: Record<string, string> = {
-  pm: "PM",
   todo: "待办",
   inbox: "Inbox",
 };
 
 const TITLE_MAP: Record<string, string> = {
-  pm: "项目管理",
   todo: "打开待办",
   inbox: "收集箱",
 };
 
 const fixedButtons = computed<ExtensionButton[]>(() => {
-  return (props.fixedToolIds ?? ["pm", "todo", "inbox"]).map((id) => ({
+  return (props.fixedToolIds ?? ["todo", "inbox"]).map((id) => ({
     key: id,
     label: LABEL_MAP[id] ?? id,
     title: TITLE_MAP[id] ?? id,
@@ -127,16 +125,6 @@ const dynamicButtons = computed(() => {
 }
 
 /* 固定按钮各自着色 */
-.ext-btn--pm {
-  color: var(--wc-accent);
-  background: rgba(99, 102, 241, 0.08);
-  border-color: rgba(99, 102, 241, 0.12);
-}
-
-.ext-btn--pm:hover {
-  background: rgba(99, 102, 241, 0.14);
-}
-
 .ext-btn--todo {
   color: var(--wc-accent-purple);
   background: rgba(168, 85, 247, 0.08);

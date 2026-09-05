@@ -202,9 +202,9 @@ mod tests {
 
     #[test]
     fn hash_stable_for_same_input() {
-        let todos = vec![json!({ "id": "pm:1", "title": "x" })];
-        let hot = vec![json!({ "id": "pm", "count": 3 })];
-        let ext = vec![json!("pm"), json!("todo")];
+        let todos = vec![json!({ "id": "todo:1", "title": "x" })];
+        let hot = vec![json!({ "id": "inbox", "count": 3 })];
+        let ext = vec![json!("todo"), json!("inbox")];
         let a = compute_input_hash(&todos, &hot, &ext, 3, false, 1);
         let b = compute_input_hash(&todos, &hot, &ext, 3, false, 1);
         assert_eq!(a, b);
@@ -226,15 +226,15 @@ mod tests {
 
     #[test]
     fn hash_changes_with_hot_tools() {
-        let h1 = compute_input_hash(&[], &[json!({ "id": "pm" })], &[], 3, false, 0);
+        let h1 = compute_input_hash(&[], &[json!({ "id": "todo" })], &[], 3, false, 0);
         let h2 = compute_input_hash(&[], &[json!({ "id": "inbox" })], &[], 3, false, 0);
         assert_ne!(h1, h2);
     }
 
     #[test]
     fn hash_changes_with_extension_fixed_tools() {
-        let h1 = compute_input_hash(&[], &[], &[json!("pm")], 3, false, 0);
-        let h2 = compute_input_hash(&[], &[], &[json!("pm"), json!("todo")], 3, false, 0);
+        let h1 = compute_input_hash(&[], &[], &[json!("todo")], 3, false, 0);
+        let h2 = compute_input_hash(&[], &[], &[json!("todo"), json!("inbox")], 3, false, 0);
         assert_ne!(h1, h2);
     }
 

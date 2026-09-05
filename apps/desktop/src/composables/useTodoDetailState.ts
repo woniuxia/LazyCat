@@ -14,7 +14,6 @@ import {
   normalizeReminderPresets,
   toDraftReminderPresets,
 } from "./useTodoItem";
-import type { PmCandidateItem } from "../types/pm";
 import type { SelectAssigneeValue, SelectTypeValue, TodoItemDraft } from "./useTodoScheduleFields";
 
 export type TodoDetailMode = "empty" | "view" | "edit" | "create";
@@ -34,20 +33,6 @@ export interface TodoDetailStateDeps {
     focusTitleInput: () => void;
     runOnCancel?: () => Promise<void>;
   } | null>;
-  todoPmLinkItemId: Ref<number | null>;
-  todoPmCandidates: Ref<PmCandidateItem[]>;
-  todoLinkedPmItem: Ref<{
-    id: number;
-    title: string;
-    status: string;
-    projectId: number | null;
-  } | null>;
-  skipProjectWatch: Ref<boolean>;
-  loadTodoPmCandidates: (
-    projectId: number,
-    linkedPmItemId?: number | null,
-    keyword?: string,
-  ) => Promise<void>;
   submitItemChanges: (showSuccess?: boolean) => Promise<{ ok: boolean; id: number | null }>;
   syncSimpleDraftFromRule: (rule: TodoRule) => void;
   itemKindOf: (item: TodoItem) => TodoKind;
@@ -68,11 +53,6 @@ export function useTodoDetailState(deps: TodoDetailStateDeps) {
     lastReminderPresetSelection,
     defaultReminderPresets,
     todoDetailEditRef,
-    todoPmLinkItemId,
-    todoPmCandidates,
-    todoLinkedPmItem,
-    skipProjectWatch,
-    loadTodoPmCandidates,
     submitItemChanges,
     syncSimpleDraftFromRule,
     itemKindOf,
@@ -292,16 +272,8 @@ export function useTodoDetailState(deps: TodoDetailStateDeps) {
     itemDraft.simple.time = "";
     itemDraft.simple.weekdays = [1, 2, 3, 4, 5];
     itemDraft.simple.dayOfMonth = 1;
-    itemDraft.projectId = null;
-    itemDraft.pmItemId = null;
-    itemDraft.pmItemTitle = null;
-    itemDraft.pmItemProjectId = null;
-    itemDraft.pmItemStatus = null;
     itemDraft.actionType = null;
     itemDraft.actionTargetId = null;
-    todoPmLinkItemId.value = null;
-    todoPmCandidates.value = [];
-    todoLinkedPmItem.value = null;
     lastReminderPresetSelection.value = [...itemDraft.reminderPresets];
     editingItemSnapshot.value = null;
     itemDialogMode.value = "create";
@@ -338,36 +310,8 @@ export function useTodoDetailState(deps: TodoDetailStateDeps) {
           itemDraft.cronExpression;
       }
     }
-    skipProjectWatch.value = true;
-    itemDraft.projectId = item.projectId ?? null;
-    itemDraft.pmItemId = item.pmItemId ?? null;
-    itemDraft.pmItemTitle = item.pmItemTitle ?? null;
-    itemDraft.pmItemProjectId = item.pmItemProjectId ?? null;
-    itemDraft.pmItemStatus = item.pmItemStatus ?? null;
     itemDraft.actionType = item.actionBinding?.actionType ?? null;
     itemDraft.actionTargetId = item.actionBinding?.targetId ?? null;
-    todoPmLinkItemId.value = item.pmItemId ?? null;
-    // Populate linked PM item info for display in dropdown
-    if (item.pmItemId) {
-      todoLinkedPmItem.value = {
-        id: item.pmItemId,
-        title: item.pmItemTitle ?? "",
-        status: item.pmItemStatus ?? "todo",
-        projectId: item.pmItemProjectId ?? item.projectId ?? 0,
-      };
-    } else {
-      todoLinkedPmItem.value = null;
-    }
-    if (item.projectId && item.kind !== "recurring") {
-      loadTodoPmCandidates(item.projectId, item.pmItemId);
-    } else {
-      todoPmCandidates.value = [];
-    }
-    // Ensure skipProjectWatch is consumed: if projectId didn't change (e.g. both null),
-    // the watcher won't fire, so we reset here after the scheduler flushes.
-    nextTick(() => {
-      skipProjectWatch.value = false;
-    });
   }
 
   async function enterEditMode(item?: TodoItem | null, options: { focusTitle?: boolean } = {}) {

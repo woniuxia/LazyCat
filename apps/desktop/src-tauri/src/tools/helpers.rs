@@ -131,46 +131,6 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
     );
     let _ = conn.execute_batch("DROP TABLE IF EXISTS data_dictionary_fts;");
 
-    // Phase 2: Add project_id to todo_items
-    let _ =
-        conn.execute_batch("ALTER TABLE todo_items ADD COLUMN project_id INTEGER DEFAULT NULL;");
-
-    // PM-SiYuan integration: project-level default location override
-    let _ = conn
-        .execute_batch("ALTER TABLE pm_projects ADD COLUMN siyuan_notebook_id TEXT DEFAULT NULL;");
-    let _ = conn.execute_batch(
-        "ALTER TABLE pm_projects ADD COLUMN siyuan_notebook_name TEXT DEFAULT NULL;",
-    );
-    let _ = conn.execute_batch(
-        "ALTER TABLE pm_projects ADD COLUMN siyuan_parent_doc_id TEXT DEFAULT NULL;",
-    );
-    let _ = conn.execute_batch(
-        "ALTER TABLE pm_projects ADD COLUMN siyuan_parent_doc_title TEXT DEFAULT NULL;",
-    );
-    let _ = conn
-        .execute_batch("ALTER TABLE pm_projects ADD COLUMN siyuan_parent_hpath TEXT DEFAULT NULL;");
-    let _ = conn
-        .execute_batch("ALTER TABLE pm_projects ADD COLUMN siyuan_parent_path TEXT DEFAULT NULL;");
-
-    // Status flow timestamps
-    let _ = conn.execute_batch("ALTER TABLE pm_items ADD COLUMN started_at TEXT DEFAULT NULL;");
-    let _ = conn.execute_batch("ALTER TABLE pm_items ADD COLUMN testing_at TEXT DEFAULT NULL;");
-
-    // PM-SiYuan integration: item primary page cache
-    let _ = conn.execute_batch("ALTER TABLE pm_items ADD COLUMN siyuan_doc_id TEXT DEFAULT NULL;");
-    let _ =
-        conn.execute_batch("ALTER TABLE pm_items ADD COLUMN siyuan_doc_title TEXT DEFAULT NULL;");
-    let _ =
-        conn.execute_batch("ALTER TABLE pm_items ADD COLUMN siyuan_doc_hpath TEXT DEFAULT NULL;");
-    let _ =
-        conn.execute_batch("ALTER TABLE pm_items ADD COLUMN siyuan_doc_path TEXT DEFAULT NULL;");
-    let _ =
-        conn.execute_batch("ALTER TABLE pm_items ADD COLUMN siyuan_notebook_id TEXT DEFAULT NULL;");
-    let _ = conn
-        .execute_batch("ALTER TABLE pm_items ADD COLUMN siyuan_notebook_name TEXT DEFAULT NULL;");
-    let _ = conn.execute_batch("ALTER TABLE pm_items ADD COLUMN link_url TEXT DEFAULT NULL;");
-    let _ = conn.execute_batch("ALTER TABLE pm_items ADD COLUMN ref_code TEXT DEFAULT NULL;");
-
     conn.execute_batch(super::api_mock::API_MOCK_SCHEMA_SQL)
         .map_err(|e| format!("create api mock schema failed: {e}"))?;
     conn.execute_batch(super::sql_entity::SQL_ENTITY_SCHEMA_SQL)
@@ -555,73 +515,7 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
             byte_size INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
-
-        CREATE TABLE IF NOT EXISTS pm_projects (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            description TEXT NOT NULL DEFAULT '',
-            color TEXT NOT NULL DEFAULT '#409eff',
-            status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
-            siyuan_notebook_id TEXT DEFAULT NULL,
-            siyuan_notebook_name TEXT DEFAULT NULL,
-            siyuan_parent_doc_id TEXT DEFAULT NULL,
-            siyuan_parent_doc_title TEXT DEFAULT NULL,
-            siyuan_parent_hpath TEXT DEFAULT NULL,
-            siyuan_parent_path TEXT DEFAULT NULL,
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-        CREATE INDEX IF NOT EXISTS idx_pm_projects_status_sort
-            ON pm_projects(status, sort_order ASC, id DESC);
-
-        CREATE TABLE IF NOT EXISTS pm_items (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            project_id INTEGER NOT NULL,
-            title TEXT NOT NULL,
-            description TEXT NOT NULL DEFAULT '',
-            link_url TEXT DEFAULT NULL,
-            ref_code TEXT DEFAULT NULL,
-            item_type TEXT NOT NULL DEFAULT 'task' CHECK (item_type IN ('task', 'bug', 'feature', 'improvement')),
-            priority TEXT NOT NULL DEFAULT 'P2' CHECK (priority IN ('P0', 'P1', 'P2', 'P3')),
-            status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'in_progress', 'testing', 'done')),
-            start_at TEXT DEFAULT NULL,
-            end_at TEXT DEFAULT NULL,
-            pinned INTEGER NOT NULL DEFAULT 0,
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            siyuan_doc_id TEXT DEFAULT NULL,
-            siyuan_doc_title TEXT DEFAULT NULL,
-            siyuan_doc_hpath TEXT DEFAULT NULL,
-            siyuan_doc_path TEXT DEFAULT NULL,
-            siyuan_notebook_id TEXT DEFAULT NULL,
-            siyuan_notebook_name TEXT DEFAULT NULL,
-            started_at TEXT DEFAULT NULL,
-            testing_at TEXT DEFAULT NULL,
-            completed_at TEXT DEFAULT NULL,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (project_id) REFERENCES pm_projects(id) ON DELETE CASCADE
-        );
-        CREATE INDEX IF NOT EXISTS idx_pm_items_project_status
-            ON pm_items(project_id, status);
-        CREATE INDEX IF NOT EXISTS idx_pm_items_completed_at
-            ON pm_items(completed_at);
-        CREATE INDEX IF NOT EXISTS idx_pm_items_end_at
-            ON pm_items(end_at);
-        CREATE INDEX IF NOT EXISTS idx_pm_items_status
-            ON pm_items(status);
-        CREATE INDEX IF NOT EXISTS idx_pm_items_updated_at
-            ON pm_items(updated_at);
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_pm_items_ref_code
-            ON pm_items(ref_code) WHERE ref_code IS NOT NULL;
-
-        CREATE TABLE IF NOT EXISTS pm_item_tags (
-            item_id INTEGER NOT NULL,
-            tag TEXT NOT NULL,
-            PRIMARY KEY (item_id, tag),
-            FOREIGN KEY (item_id) REFERENCES pm_items(id) ON DELETE CASCADE
-        );
-        CREATE INDEX IF NOT EXISTS idx_pm_item_tags_tag ON pm_item_tags(tag);",
+        ",
     )
     .map_err(|e| format!("initialize schema failed: {e}"))?;
 
@@ -637,44 +531,6 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
     );
     let _ =
         conn.execute_batch("ALTER TABLE vault_entries ADD COLUMN plain_fields TEXT DEFAULT NULL;");
-
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS pm_item_siyuan_links (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            item_id INTEGER NOT NULL,
-            doc_id TEXT NOT NULL,
-            doc_title TEXT NOT NULL,
-            doc_hpath TEXT NOT NULL,
-            doc_path TEXT DEFAULT NULL,
-            notebook_id TEXT NOT NULL,
-            notebook_name TEXT NOT NULL,
-            sort_order INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (item_id) REFERENCES pm_items(id) ON DELETE CASCADE,
-            UNIQUE(item_id, doc_id)
-        );
-        CREATE INDEX IF NOT EXISTS idx_pm_item_siyuan_links_item
-            ON pm_item_siyuan_links(item_id, sort_order ASC, id ASC);",
-    )
-    .map_err(|e| format!("initialize pm_item_siyuan_links failed: {e}"))?;
-
-    conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS pm_item_todo_links (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            pm_item_id INTEGER NOT NULL,
-            todo_item_id INTEGER NOT NULL,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (pm_item_id) REFERENCES pm_items(id) ON DELETE CASCADE,
-            FOREIGN KEY (todo_item_id) REFERENCES todo_items(id) ON DELETE CASCADE
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_pm_item_todo_links_todo_item_id
-            ON pm_item_todo_links(todo_item_id);
-        CREATE INDEX IF NOT EXISTS idx_pm_item_todo_links_pm_item_id
-            ON pm_item_todo_links(pm_item_id);",
-    )
-    .map_err(|e| format!("initialize pm_item_todo_links failed: {e}"))?;
 
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS attachments (

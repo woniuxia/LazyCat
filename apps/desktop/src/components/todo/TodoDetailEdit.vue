@@ -22,41 +22,6 @@
           </el-form-item>
         </div>
 
-        <!-- 关联项目/工作项（始终可见） -->
-        <div class="todo-form-section">
-          <el-form-item label="关联">
-            <div v-if="draft.kind === 'recurring'" class="pm-link-recurring-hint">
-              重复事项暂不支持关联项目工作项
-            </div>
-            <InlinePmSelector
-              v-else
-              :project-id="draft.projectId"
-              :project-name="
-                draft.projectId
-                  ? (projectOptions.find((p) => p.id === draft.projectId)?.name ?? null)
-                  : null
-              "
-              :project-color="
-                draft.projectId
-                  ? (projectOptions.find((p) => p.id === draft.projectId)?.color ?? null)
-                  : null
-              "
-              :pm-item-id="draft.pmItemId"
-              :pm-item-title="draft.pmItemTitle"
-              :pm-item-status="draft.pmItemStatus"
-              :candidates="pmCandidates"
-              :candidates-loading="false"
-              :project-list="projectOptions"
-              @link="(id: number) => $emit('pmSelectChange', id)"
-              @unlink="$emit('pmSelectChange', null)"
-              @create-pm="(title: string, projectId: number) => $emit('pmCreate', title, projectId)"
-              @search="(keyword: string) => $emit('pmSearch', keyword)"
-              @change-project="(projectId: number) => $emit('pmProjectChange', projectId)"
-              @clear-all="$emit('pmProjectChange', null)"
-            />
-          </el-form-item>
-        </div>
-
         <div class="todo-form-more-toggle" @click="$emit('toggleMoreFields')">
           <span class="more-toggle-text">
             {{ showMoreFields ? "收起设置" : "更多设置" }}
@@ -503,9 +468,7 @@ import type {
   TodoRepeatPreset,
   TodoSimpleRule,
 } from "../../types";
-import type { PmCandidateItem } from "../../types/pm";
 import { effectiveReminderPresets } from "../../composables/useTodoItem";
-import InlinePmSelector from "../InlinePmSelector.vue";
 import RichDescriptionEditor from "../RichDescriptionEditor.vue";
 import {
   useRichDescriptionLifecycle,
@@ -515,11 +478,6 @@ import {
 interface DraftShape {
   title: string;
   description: string;
-  projectId: number | null;
-  pmItemId: number | null;
-  pmItemTitle: string | null;
-  pmItemProjectId: number | null;
-  pmItemStatus: string | null;
   typeId: number | string | null;
   priority: TodoPriority;
   assigneeIds: (number | string)[];
@@ -544,11 +502,8 @@ const props = defineProps<{
   draft: DraftShape;
   selectedItem: TodoItem | null;
   showMoreFields: boolean;
-  pmLinkItemId: number | null;
   sortedTypes: { id: number; name: string }[];
   assignees: TodoAssignee[];
-  projectOptions: { id: number; name: string; color: string }[];
-  pmCandidates: PmCandidateItem[];
   priorityOptions: { value: TodoPriority; label: string }[];
   reminderPresetOptions: { label: string; value: TodoReminderPreset }[];
   repeatPresetOptions: { value: TodoRepeatPreset; label: string }[];
@@ -564,11 +519,6 @@ const props = defineProps<{
 defineEmits<{
   titleEnter: [event: KeyboardEvent];
   toggleMoreFields: [];
-  pmSelectChange: [value: number | null];
-  pmProjectChange: [value: number | null];
-  pmCreate: [title: string, projectId: number];
-  pmSearch: [keyword: string];
-  navigateToPm: [pmItemId: number, pmProjectId: number | null];
   eventDateChange: [value: string | null | undefined];
   eventHourChange: [value: string];
   eventMinuteChange: [value: string];

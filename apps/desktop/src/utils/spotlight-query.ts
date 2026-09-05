@@ -80,8 +80,6 @@ const DEFAULT_ALIAS_MAP = new Map<string, SpotlightProviderId>([
   ["vault", "vault"],
   ["h", "hosts"],
   ["hosts", "hosts"],
-  ["p", "pm"],
-  ["pm", "pm"],
 ]);
 
 // ── KeywordCommand 解析 ────────────────────────────────────────────────

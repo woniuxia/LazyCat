@@ -15,7 +15,6 @@ export interface QuickAddInput {
 
 export interface QuickAddContext {
   typeId: number | null;
-  projectId: number | null;
   priorityDefault: TodoPriority;
 }
 
@@ -61,7 +60,6 @@ export function buildQuickAddPayload(
     reminderPresets: ["none"],
   };
   if (context.typeId !== null) payload.typeId = context.typeId;
-  if (context.projectId !== null) payload.projectId = context.projectId;
 
   const eventAt = resolveEventAt(input.dateChoice, now);
   if (eventAt) payload.eventAt = eventAt;

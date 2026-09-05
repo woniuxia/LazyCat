@@ -13,7 +13,6 @@ pub const RESOURCE_SNIPPET: &str = "snippet";
 pub const RESOURCE_VAULT_ENTRY: &str = "vault-entry";
 pub const RESOURCE_DATA_DICTIONARY_RECORD: &str = "data-dictionary-record";
 pub const RESOURCE_TODO_ITEM: &str = "todo-item";
-pub const RESOURCE_PM_ITEM: &str = "pm-item";
 pub const RESOURCE_ACTION_COMBINATION: &str = "action-combination";
 pub const RESOURCE_RELEASE_PACKAGE_PROJECT: &str = "release-package-project";
 
@@ -310,7 +309,6 @@ fn resource_summaries_with_conn(conn: &Connection, payload: &Value) -> Result<Va
         RESOURCE_VAULT_ENTRY,
         RESOURCE_DATA_DICTIONARY_RECORD,
         RESOURCE_TODO_ITEM,
-        RESOURCE_PM_ITEM,
         RESOURCE_ACTION_COMBINATION,
     ];
     let mut requests = Vec::with_capacity(refs.len());
@@ -1108,7 +1106,6 @@ mod tests {
         let now = Utc::now().timestamp_millis();
         let cases = [
             (RESOURCE_TODO_ITEM, "11", ACTION_OPEN),
-            (RESOURCE_PM_ITEM, "22", ACTION_OPEN),
             (RESOURCE_ACTION_COMBINATION, "33", ACTION_RUN),
         ];
 

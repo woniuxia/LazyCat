@@ -5,7 +5,6 @@ use super::helpers::db_conn;
 
 mod helpers;
 mod items;
-mod pm_link;
 mod recurrence;
 mod reminders;
 mod taxonomy;
@@ -13,12 +12,11 @@ mod types;
 
 pub(crate) use items::change_item_status_with_conn;
 use items::*;
-use pm_link::*;
 use reminders::*;
 use taxonomy::*;
 
 pub use helpers::is_open_status;
-pub use reminders::{compute_remind_at, reminder_configs_from_presets, sync_item_reminders};
+pub use reminders::sync_item_reminders;
 pub(crate) use types::ReminderActionSummary;
 pub use types::ReminderDispatch;
 
@@ -45,8 +43,6 @@ const ACTIONS: &[&str] = &[
     "reminder_list_unread",
     "reminder_mark_read",
     "open_link",
-    "pm_candidates",
-    "item_set_pm_link",
 ];
 
 #[cfg(test)]
@@ -79,8 +75,6 @@ pub fn execute(action: &str, payload: &Value) -> Result<Value, String> {
         "reminder_list_unread" => reminder_list_unread(payload),
         "reminder_mark_read" => reminder_mark_read(payload),
         "open_link" => open_link(payload),
-        "pm_candidates" => pm_candidates(payload),
-        "item_set_pm_link" => item_set_pm_link(payload),
         _ => Err(format!("unsupported todo action: {action}")),
     }
 }
@@ -96,6 +90,7 @@ pub fn scheduler_tick() -> Result<Vec<ReminderDispatch>, String> {
 mod tests {
     use super::helpers::*;
     use super::recurrence::*;
+    use super::reminders::{compute_remind_at, reminder_configs_from_presets};
     use super::types::*;
     use super::*;
     use chrono::{DateTime, Timelike};
@@ -182,22 +177,6 @@ mod tests {
             CREATE TABLE todo_assignees (
                 id INTEGER PRIMARY KEY,
                 name TEXT NOT NULL
-            );
-            CREATE TABLE pm_projects (
-                id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL,
-                color TEXT NOT NULL DEFAULT ''
-            );
-            CREATE TABLE pm_items (
-                id INTEGER PRIMARY KEY,
-                title TEXT NOT NULL,
-                project_id INTEGER NOT NULL,
-                status TEXT NOT NULL DEFAULT 'pending'
-            );
-            CREATE TABLE pm_item_todo_links (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                pm_item_id INTEGER NOT NULL,
-                todo_item_id INTEGER NOT NULL
             );
             CREATE TABLE attachments (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

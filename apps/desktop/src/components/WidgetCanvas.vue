@@ -79,7 +79,7 @@ const isStaleLong = computed(() => {
 
 /** 拓展区固定工具 ID 列表，来自后端配置（dashboard data 同步下发）。 */
 const extensionFixedToolIds = computed(() => {
-  return data.value?.extensionFixedTools ?? ["pm", "todo", "inbox"];
+  return data.value?.extensionFixedTools ?? ["todo", "inbox"];
 });
 
 /** 解析工具名后的热门工具列表，供 WidgetExtensionSlot 渲染。无点击数据时提供默认推荐。 */
@@ -96,7 +96,7 @@ const hotToolsForSlot = computed(() => {
       })
       .filter((t): t is { id: string; label: string } => t !== null);
   }
-  const defaults = ["pm", "inbox", "snippets"];
+  const defaults = ["todo", "inbox", "snippets"];
   return defaults
     .map((id) => {
       const def = map.get(id);
@@ -149,7 +149,7 @@ function onCanvasAction(payload: { kind: string; [key: string]: unknown }) {
 /**
  * 用户点击 todo 行 checkbox 完成事项。
  *
- * id 形如 `pm:123` / `todo:456`，按 prefix 路由到对应的 change-status 通道。
+ * id 形如 `todo:456`，按 prefix 路由到对应的 change-status 通道。
  * 完成后通知后端 invalidate hash + 立即推新数据。
  */
 async function onCompleteItem(item: WidgetTodoItem) {
@@ -166,9 +166,7 @@ async function onCompleteItem(item: WidgetTodoItem) {
     data.value.todoList = data.value.todoList.filter((i) => i.id !== item.id);
   }
   try {
-    if (source === "pm") {
-      await invokeToolByChannel("tool:pm:item-change-status", { id, status: "done" });
-    } else if (source === "todo") {
+    if (source === "todo") {
       await invokeToolByChannel("tool:todo:item-change-status", { id, status: "completed" });
     } else {
       console.warn("[widget-canvas] unknown source", source);

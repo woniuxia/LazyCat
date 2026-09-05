@@ -1,7 +1,7 @@
 //! Desktop Widget · 桌面挂件
 //!
 //! 常驻挂件窗口（widget.rs）+ 状态机（peek/full/hidden），
-//! 在桌面右侧展示今日仪表盘（PM/Todo 概览 + 待办列表）。
+//! 在桌面右侧展示今日仪表盘（Todo 概览 + 待办列表）。
 //!
 //! 通道分发表：
 //! - 不需要 AppHandle：`status` / `get_config` / `set_config` / `dashboard_data`

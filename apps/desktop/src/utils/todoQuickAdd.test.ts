@@ -4,7 +4,6 @@ import { buildQuickAddPayload, type QuickAddContext, type QuickAddInput } from "
 
 const baseContext: QuickAddContext = {
   typeId: null,
-  projectId: null,
   priorityDefault: "P2",
 };
 
@@ -105,18 +104,15 @@ describe("buildQuickAddPayload", () => {
     expect(inherited?.priority).toBe("P1");
   });
 
-  it("only includes typeId/projectId when the context resolves them", () => {
+  it("only includes typeId when the context resolves it", () => {
     const bare = buildQuickAddPayload(buildInput(), baseContext);
     expect(bare).not.toHaveProperty("typeId");
-    expect(bare).not.toHaveProperty("projectId");
 
     const scoped = buildQuickAddPayload(buildInput(), {
       typeId: 3,
-      projectId: 7,
       priorityDefault: "P2",
     });
     expect(scoped?.typeId).toBe(3);
-    expect(scoped?.projectId).toBe(7);
   });
 
   it("always sets reminderPresets to none and never sends kind", () => {

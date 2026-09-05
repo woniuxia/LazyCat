@@ -657,7 +657,7 @@ function defaultConfig(): WidgetConfig {
     widgetY: null,
     edge: "right",
     collapseDelayMs: 800,
-    extensionFixedTools: ["pm", "todo", "inbox"],
+    extensionFixedTools: ["todo", "inbox"],
     extensionHotToolsLimit: 3,
   };
 }

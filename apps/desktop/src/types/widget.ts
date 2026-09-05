@@ -6,17 +6,17 @@ export type WidgetPauseReason = "fullscreen" | "lock" | "manual";
 
 export type WidgetPriority = "P0" | "P1" | "P2" | "P3";
 
-export type WidgetItemSource = "pm" | "todo";
+export type WidgetItemSource = "todo";
 
 export interface WidgetHotTool {
-  /** 工具 ID（如 "pm", "inbox"） */
+  /** 工具 ID（如 "todo", "inbox"） */
   id: string;
   /** 近 30 天点击次数 */
   count: number;
 }
 
 export interface WidgetTodoItem {
-  /** `pm:<id>` | `todo:<id>` */
+  /** `todo:<id>` */
   id: string;
   title: string;
   priority: WidgetPriority;
@@ -76,7 +76,7 @@ export interface WidgetConfig {
   edge: "left" | "right";
   /** 失去焦点后收缩延迟（毫秒，默认 800） */
   collapseDelayMs: number;
-  /** 拓展区固定工具按钮 ID 列表（默认 ["pm", "todo", "inbox"]） */
+  /** 拓展区固定工具按钮 ID 列表（默认 ["todo", "inbox"]） */
   extensionFixedTools: string[];
   /** 拓展区热门工具推荐数量上限（默认 3） */
   extensionHotToolsLimit: number;

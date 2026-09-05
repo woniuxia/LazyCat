@@ -126,7 +126,7 @@ import { invokeToolByChannel } from "../bridge/tauri";
 import RteFileRefMenu from "./RteFileRefMenu.vue";
 import RteImagePreview from "./RteImagePreview.vue";
 
-type OwnerType = "pm_project" | "pm_item" | "todo";
+type OwnerType = "todo";
 
 const props = withDefaults(
   defineProps<{

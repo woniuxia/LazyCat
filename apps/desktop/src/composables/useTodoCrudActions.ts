@@ -24,8 +24,6 @@ export interface TodoCrudActionsDeps {
   items: Ref<TodoItem[]>;
   types: Ref<TodoType[]>;
   assignees: Ref<TodoAssignee[]>;
-  projectOptions: Ref<{ id: number; name: string; color: string }[]>;
-  filterProjectId: Ref<number | string | null>;
   itemDraft: TodoItemDraft;
   itemDialogMode: Ref<"create" | "edit_item">;
   todoDetailEditRef: Ref<{
@@ -48,8 +46,6 @@ export function useTodoCrudActions(deps: TodoCrudActionsDeps) {
     items,
     types,
     assignees,
-    projectOptions,
-    filterProjectId,
     itemDraft,
     itemDialogMode,
     todoDetailEditRef,
@@ -83,29 +79,9 @@ export function useTodoCrudActions(deps: TodoCrudActionsDeps) {
   }
   async function loadItems() {
     closeTodoContextMenu();
-    const params: Record<string, unknown> = {};
-    if (filterProjectId.value === "none") {
-      params.projectFilter = "none";
-    } else if (typeof filterProjectId.value === "number") {
-      params.projectId = filterProjectId.value;
-    }
-    items.value = getResponseItems(await invokeToolByChannel("tool:todo:item-list", params)).map(
+    items.value = getResponseItems(await invokeToolByChannel("tool:todo:item-list", {})).map(
       normalizeTodoItem,
     );
-  }
-
-  async function loadProjects() {
-    try {
-      const list = (await invokeToolByChannel("tool:pm:project-list", {})) as {
-        id: number;
-        name: string;
-        color: string;
-        status: string;
-      }[];
-      projectOptions.value = (list || []).filter((p) => p.status === "active");
-    } catch {
-      projectOptions.value = [];
-    }
   }
 
   async function resolveTypeId(value: SelectTypeValue) {
@@ -232,7 +208,6 @@ export function useTodoCrudActions(deps: TodoCrudActionsDeps) {
       const payload: TodoItemUpsertPayload & Record<string, unknown> = {
         ...commonPayload,
         kind,
-        projectId: itemDraft.projectId,
         actionBinding:
           !isRepeating.value && itemDraft.actionType && itemDraft.actionTargetId
             ? {
@@ -491,7 +466,6 @@ export function useTodoCrudActions(deps: TodoCrudActionsDeps) {
     loadTypes,
     loadAssignees,
     loadItems,
-    loadProjects,
     submitItemChanges,
     changeItemStatus,
     toggleItemPin,

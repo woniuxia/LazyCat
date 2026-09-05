@@ -28,7 +28,6 @@ describe("parseSpotlightQuery", () => {
     expect(parseSpotlightQuery("t 客户")).toEqual({ scope: "todo", query: "客户" });
     expect(parseSpotlightQuery("v aws")).toEqual({ scope: "vault", query: "aws" });
     expect(parseSpotlightQuery("h dev")).toEqual({ scope: "hosts", query: "dev" });
-    expect(parseSpotlightQuery("p 升级")).toEqual({ scope: "pm", query: "升级" });
   });
 
   it("recognizes long scope prefixes", () => {

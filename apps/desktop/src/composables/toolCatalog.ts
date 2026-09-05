@@ -28,8 +28,6 @@ const SIDEBAR_ITEMS: SidebarItem[] = [
         { id: "todo", name: "任务清单", desc: "任务与周期事件管理" },
         { id: "follow-up", name: "关注事项", desc: "外部进展与复查计划" },
         { id: "pomodoro", name: "番茄钟", desc: "工作日自动启动的专注计时" },
-        { id: "pm", name: "项目管理", desc: "项目工作项跟踪与看板" },
-        { id: "weekly-work", name: "本周工作", desc: "按本周时间范围汇总工作项" },
         { id: "inbox", name: "收纳箱", desc: "后台剪贴板收件箱与历史整理" },
         { id: "widget", name: "桌面挂件", desc: "在桌面挂件中显示今日仪表盘" },
         { id: "release-package", name: "上线包打包", desc: "按项目构建前后端并归档上线产物" },

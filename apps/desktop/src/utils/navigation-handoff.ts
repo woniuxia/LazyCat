@@ -12,7 +12,6 @@ export type ToolIdValidator = (toolId: string) => boolean;
 
 export type HotkeyFocusTarget =
   | { kind: "action-center"; target: ActionCenterNavigationTarget }
-  | { kind: "pm"; itemId: number; projectId: number | null; view?: string }
   | { kind: "todo"; itemId: number }
   | { kind: "follow-up"; itemId: number | null; dueOnly: boolean }
   | { kind: "data-dictionary"; itemId: number };
@@ -145,10 +144,6 @@ function resolveFocusTarget(payload: HotkeyNavigatePayload): HotkeyFocusTarget |
   const itemId = parsePositiveId(payload.itemId);
   if (!itemId) return undefined;
 
-  if (payload.target === "pm") {
-    const projectId = parsePositiveId(payload.projectId);
-    return { kind: "pm", itemId, projectId, view: payload.view };
-  }
   if (payload.target === "todo") return { kind: "todo", itemId };
   if (payload.target === "follow-up") return { kind: "follow-up", itemId, dueOnly: false };
   if (payload.target === "data-dictionary") {

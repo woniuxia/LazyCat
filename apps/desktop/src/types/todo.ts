@@ -100,13 +100,6 @@ export interface TodoItem {
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
-  projectId?: number | null;
-  projectName?: string | null;
-  projectColor?: string | null;
-  pmItemId?: number | null;
-  pmItemTitle?: string | null;
-  pmItemProjectId?: number | null;
-  pmItemStatus?: string | null;
   actionBinding?: ActionBindingSummary | null;
 }
 
@@ -168,6 +161,5 @@ export interface TodoItemUpsertPayload {
   status?: TodoStatus;
   links?: { url: string; title: string }[];
   recurrence?: TodoRecurrenceInput | null;
-  projectId?: number | null;
   actionBinding?: ActionBindingInput | null;
 }

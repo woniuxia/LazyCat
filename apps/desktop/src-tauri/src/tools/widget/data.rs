@@ -1,6 +1,6 @@
 //! 仪表盘数据聚合（design §1.1）
 //!
-//! 负责跨 PM / Todo 拉取未完成事项，调用 `dashboard_logic` 完成合并、排序、
+//! 负责从 Todo 拉取未完成事项，调用 `dashboard_logic` 完成排序、
 //! 聚合统计；最终输出对齐前端 `WidgetDashboardData` 类型。
 
 use chrono::{Local, Utc};
@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use crate::tools::helpers::db_conn;
 use crate::tools::usage::{self, RESOURCE_TOOL};
 use crate::tools::widget::config;
-use crate::tools::widget::dashboard_logic::{merge_and_dedup_items, sort_dashboard_items};
+use crate::tools::widget::dashboard_logic::{sort_dashboard_items, todo_to_dashboard};
 
 /// `todoList` 截断上限（前端可滚动浏览全部）。
 const TODO_LIMIT: usize = 100;
@@ -23,11 +23,13 @@ pub fn dashboard_data(_payload: &Value) -> Result<Value, String> {
 
     let conn = db_conn()?;
 
-    let pm_rows = load_pm_rows(&conn)?;
     let todo_rows = load_todo_rows(&conn)?;
 
     // SQL 已限定只加载未完成事项，无需二次过滤
-    let mut merged = merge_and_dedup_items(&pm_rows, &todo_rows, &today_str);
+    let mut merged: Vec<Value> = todo_rows
+        .iter()
+        .map(|i| todo_to_dashboard(i, &today_str))
+        .collect();
     sort_dashboard_items(&mut merged);
     let total_count = merged.len();
     let truncated = total_count > TODO_LIMIT;
@@ -52,51 +54,11 @@ pub fn dashboard_data(_payload: &Value) -> Result<Value, String> {
 
 // ── SQL 装载 ──────────────────────────────────
 
-fn load_pm_rows(conn: &Connection) -> Result<Vec<Value>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, title, priority, status, end_at, pinned, completed_at, created_at, started_at
-             FROM pm_items
-             WHERE status != 'done'",
-        )
-        .map_err(|e| format!("prepare widget.pm sql: {e}"))?;
-    let rows = stmt
-        .query_map([], |r| {
-            let id: i64 = r.get(0)?;
-            let title: String = r.get(1)?;
-            let priority: String = r.get(2)?;
-            let status: String = r.get(3)?;
-            let end_at: Option<String> = r.get(4)?;
-            let pinned: i64 = r.get(5)?;
-            let completed_at: Option<String> = r.get(6)?;
-            let created_at: String = r.get(7)?;
-            let started_at: Option<String> = r.get(8)?;
-            Ok(json!({
-                "id": id,
-                "title": title,
-                "priority": priority,
-                "status": status,
-                "endAt": end_at,
-                "pinned": pinned != 0,
-                "completedAt": completed_at,
-                "createdAt": created_at,
-                "startedAt": started_at,
-            }))
-        })
-        .map_err(|e| format!("query widget.pm: {e}"))?;
-    let mut list = Vec::new();
-    for r in rows {
-        list.push(r.map_err(|e| format!("read widget.pm row: {e}"))?);
-    }
-    Ok(list)
-}
-
 fn load_todo_rows(conn: &Connection) -> Result<Vec<Value>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT i.id, i.title, i.priority, i.status, i.event_at, i.pinned,
-                    i.completed_at, i.created_at,
-                    (SELECT pm_item_id FROM pm_item_todo_links WHERE todo_item_id = i.id LIMIT 1) AS pm_item_id
+                    i.completed_at, i.created_at
              FROM todo_items i
              WHERE i.status IN ('pending', 'in_progress')",
         )
@@ -111,7 +73,6 @@ fn load_todo_rows(conn: &Connection) -> Result<Vec<Value>, String> {
             let pinned: i64 = r.get(5)?;
             let completed_at: Option<String> = r.get(6)?;
             let created_at: String = r.get(7)?;
-            let pm_item_id: Option<i64> = r.get(8)?;
             Ok(json!({
                 "id": id,
                 "title": title,
@@ -121,7 +82,6 @@ fn load_todo_rows(conn: &Connection) -> Result<Vec<Value>, String> {
                 "pinned": pinned != 0,
                 "completedAt": completed_at,
                 "createdAt": created_at,
-                "pmItemId": pm_item_id,
             }))
         })
         .map_err(|e| format!("query widget.todo: {e}"))?;

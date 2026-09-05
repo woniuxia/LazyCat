@@ -368,13 +368,6 @@ export function normalizeTodoItem(raw: unknown): TodoItem {
     completedAt: typeof record.completedAt === "string" ? record.completedAt : null,
     createdAt: typeof record.createdAt === "string" ? record.createdAt : "",
     updatedAt: typeof record.updatedAt === "string" ? record.updatedAt : "",
-    projectId: typeof record.projectId === "number" ? record.projectId : null,
-    projectName: typeof record.projectName === "string" ? record.projectName : null,
-    projectColor: typeof record.projectColor === "string" ? record.projectColor : null,
-    pmItemId: typeof record.pmItemId === "number" ? record.pmItemId : null,
-    pmItemTitle: typeof record.pmItemTitle === "string" ? record.pmItemTitle : null,
-    pmItemProjectId: typeof record.pmItemProjectId === "number" ? record.pmItemProjectId : null,
-    pmItemStatus: typeof record.pmItemStatus === "string" ? record.pmItemStatus : null,
     actionBinding: normalizeActionBinding(record.actionBinding),
   };
 }

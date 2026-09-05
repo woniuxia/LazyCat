@@ -26,7 +26,6 @@ import { QUICK_COMMAND_DESCRIPTORS } from "./quick-commands";
 import "./providers/vault";
 import "./providers/hosts";
 import "./providers/todo";
-import "./providers/pm";
 import "./providers/data-dictionary";
 import "./providers/browser-profiles";
 import "./providers/suggestion";

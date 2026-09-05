@@ -30,7 +30,7 @@ pub const KEY_WIDGET_Y: &str = "widget.widget_y";
 pub const KEY_EDGE: &str = "widget.edge";
 /// 挂件失去焦点后收缩延迟（毫秒）
 pub const KEY_COLLAPSE_DELAY_MS: &str = "widget.collapse_delay_ms";
-/// 拓展区固定工具按钮（JSON 数组，如 `["pm","todo","inbox"]`）
+/// 拓展区固定工具按钮（JSON 数组，如 `["todo","inbox"]`）
 pub const KEY_EXTENSION_FIXED_TOOLS: &str = "widget.extension_fixed_tools";
 /// 拓展区热门工具推荐数量上限（默认 3）
 pub const KEY_EXTENSION_HOT_TOOLS_LIMIT: &str = "widget.extension_hot_tools_limit";
@@ -54,7 +54,7 @@ pub fn default_fullscreen_blacklist() -> Vec<String> {
 
 /// 拓展区默认固定工具按钮顺序。
 pub fn default_extension_fixed_tools() -> Vec<String> {
-    vec!["pm".into(), "todo".into(), "inbox".into()]
+    vec!["todo".into(), "inbox".into()]
 }
 
 /// 拓展区热门工具推荐数量默认值。
@@ -77,7 +77,7 @@ pub struct WidgetConfig {
     pub edge: String,
     /// 失去焦点后收缩延迟（毫秒，默认 800）
     pub collapse_delay_ms: i64,
-    /// 拓展区固定工具按钮 ID 列表（默认 ["pm", "todo", "inbox"]）
+    /// 拓展区固定工具按钮 ID 列表（默认 ["todo", "inbox"]）
     pub extension_fixed_tools: Vec<String>,
     /// 拓展区热门工具推荐数量上限（默认 3）
     pub extension_hot_tools_limit: i64,
@@ -340,7 +340,7 @@ mod tests {
         assert!(cfg.widget_y.is_none());
         assert_eq!(cfg.edge, "right");
         assert_eq!(cfg.collapse_delay_ms, 800);
-        assert_eq!(cfg.extension_fixed_tools, vec!["pm", "todo", "inbox"]);
+        assert_eq!(cfg.extension_fixed_tools, vec!["todo", "inbox"]);
         assert_eq!(cfg.extension_hot_tools_limit, 3);
     }
 

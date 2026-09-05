@@ -7,7 +7,7 @@ import { invokeToolByChannel } from "../bridge/tauri";
  * - onCancel()：新建场景取消时，清理 tmp 下残留的附件（DB 行 + 物理文件按引用计数）
  * - beforeCloseEdit()：编辑场景保存前，按当前 doc 的 attId 保留，清理用户删除的附件
  *
- * 使用方（PmItemDialog / PmProjectDialog / TodoDetailEdit）持有 editorRef 与 realId 的
+ * 使用方（TodoDetailEdit）持有 editorRef 与 realId 的
  * getter，将 composable 返回的三个函数接入各自的提交/取消/关闭流程即可。
  */
 
@@ -16,7 +16,7 @@ export interface RichEditorExposed {
   getEffectiveOwnerId: () => string;
 }
 
-export type RichOwnerType = "pm_project" | "pm_item" | "todo";
+export type RichOwnerType = "todo";
 
 export interface UseRichDescriptionLifecycleOptions {
   ownerType: RichOwnerType;

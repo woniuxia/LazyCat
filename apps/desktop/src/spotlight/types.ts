@@ -7,7 +7,6 @@ export type SpotlightProviderId =
   | "hosts"
   | "todo"
   | "follow-up"
-  | "pm"
   | "data-dictionary"
   | "browser-profiles"
   | "suggestion"

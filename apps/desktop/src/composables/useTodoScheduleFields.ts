@@ -50,11 +50,6 @@ export interface TodoItemDraft {
     weekdays: number[];
     dayOfMonth: number;
   };
-  projectId: number | null;
-  pmItemId: number | null;
-  pmItemTitle: string | null;
-  pmItemProjectId: number | null;
-  pmItemStatus: string | null;
   actionType: string | null;
   actionTargetId: string | null;
   /** 历史遗留：面板从未写入该字段，运行时恒为 undefined，仅为兼容既有判断保留 */

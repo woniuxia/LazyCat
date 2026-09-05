@@ -231,40 +231,17 @@ pub(crate) fn item_list_with_conn(conn: &Connection, payload: &Value) -> Result<
         .get("includeInactive")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let project_filter = parse_i64(payload, "projectId");
-    let project_filter_mode = parse_string(payload, "projectFilter");
-    // projectFilter: "all" | "none" | specific projectId
 
-    // Detect whether project_id column exists
-    let has_project_col = conn
-        .prepare("SELECT project_id FROM todo_items LIMIT 0")
-        .is_ok();
-
-    let select_extra = if has_project_col {
-        ", i.project_id, pm.name AS project_name, pm.color AS project_color"
-    } else {
-        ""
-    };
-    let join_extra = if has_project_col {
-        " LEFT JOIN pm_projects pm ON pm.id = i.project_id"
-    } else {
-        ""
-    };
-
-    let sql = format!(
-        "SELECT i.id, i.title, i.type_id, i.priority, i.description, i.status,
+    let sql = "SELECT i.id, i.title, i.type_id, i.priority, i.description, i.status,
                 i.event_at, i.pinned, i.kind, i.series_id, i.parent_id,
                 i.created_at, i.updated_at, i.completed_at,
                 ty.name AS type_name, ty.color AS type_color,
                 sr.rule_mode, sr.rule_json, sr.cron_expression, sr.timezone,
                 sr.start_at, sr.end_mode, sr.end_value, sr.occurrence_index, sr.active
-                {select_extra}
          FROM todo_items i
          LEFT JOIN todo_types ty ON ty.id = i.type_id
          LEFT JOIN todo_series_rules sr ON sr.series_id = i.series_id
-         {join_extra}
-         ORDER BY i.id DESC"
-    );
+         ORDER BY i.id DESC";
 
     let mut stmt = conn
         .prepare(&sql)
@@ -272,7 +249,7 @@ pub(crate) fn item_list_with_conn(conn: &Connection, payload: &Value) -> Result<
 
     let rows = stmt
         .query_map([], |row| {
-            // Columns 0-24 are always present; columns 25+ depend on has_project_col
+            // Columns 0-24 are always present
             let base: (
                 i64,
                 String,
@@ -326,17 +303,13 @@ pub(crate) fn item_list_with_conn(conn: &Connection, payload: &Value) -> Result<
                 row.get(23)?,               // occurrence_index
                 row.get(24)?,               // active
             );
-            let project_id: Option<i64> = if has_project_col { row.get(25)? } else { None };
-            let project_name: Option<String> = if has_project_col { row.get(26)? } else { None };
-            let project_color: Option<String> = if has_project_col { row.get(27)? } else { None };
-            Ok((base, project_id, project_name, project_color))
+            Ok(base)
         })
         .map_err(|e| format!("映射事项失败: {e}"))?;
 
     let mut items = Vec::new();
     for row in rows {
-        let (base, project_id_from_sql, project_name_from_sql, project_color_from_sql) =
-            row.map_err(|e| e.to_string())?;
+        let base = row.map_err(|e| e.to_string())?;
         let (
             id,
             title,
@@ -464,108 +437,9 @@ pub(crate) fn item_list_with_conn(conn: &Connection, payload: &Value) -> Result<
                 "nextReminderPreset".to_string(),
                 json!(reminder_summary.next_reminder_preset),
             );
-            // Project info from SQL join (already fetched)
-            if has_project_col {
-                obj.insert("projectId".to_string(), json!(project_id_from_sql));
-                if project_id_from_sql.is_some() {
-                    obj.insert(
-                        "projectName".to_string(),
-                        json!(project_name_from_sql.unwrap_or_default()),
-                    );
-                    obj.insert(
-                        "projectColor".to_string(),
-                        json!(project_color_from_sql.unwrap_or_default()),
-                    );
-                } else {
-                    obj.insert("projectName".to_string(), Value::Null);
-                    obj.insert("projectColor".to_string(), Value::Null);
-                }
-            } else {
-                obj.insert("projectId".to_string(), Value::Null);
-                obj.insert("projectName".to_string(), Value::Null);
-                obj.insert("projectColor".to_string(), Value::Null);
-            }
         }
 
         items.push(item);
-    }
-
-    // Apply project filter before PM enrichment to avoid unnecessary work
-    if has_project_col {
-        if let Some(pid) = project_filter {
-            items.retain(|item| item["projectId"].as_i64() == Some(pid));
-        } else if project_filter_mode.as_deref() == Some("none") {
-            items.retain(|item| item["projectId"].is_null());
-        }
-    }
-
-    // Project info already set inline per-item above
-
-    // Attach PM link info (pmItemId, pmItemTitle, pmItemProjectId)
-    {
-        let item_ids: Vec<i64> = items.iter().filter_map(|i| i["id"].as_i64()).collect();
-        if !item_ids.is_empty() {
-            // Batch query PM links for all items
-            let placeholders: Vec<String> = item_ids
-                .iter()
-                .enumerate()
-                .map(|(i, _)| format!("?{}", i + 1))
-                .collect();
-            let sql = format!(
-                "SELECT l.todo_item_id, l.pm_item_id, p.title, p.project_id, p.status \
-                 FROM pm_item_todo_links l \
-                 JOIN pm_items p ON p.id = l.pm_item_id \
-                 WHERE l.todo_item_id IN ({})",
-                placeholders.join(",")
-            );
-            let params: Vec<&dyn rusqlite::ToSql> = item_ids
-                .iter()
-                .map(|id| id as &dyn rusqlite::ToSql)
-                .collect();
-            let mut stmt = conn
-                .prepare(&sql)
-                .map_err(|e| format!("查询 PM 关联失败: {e}"))?;
-            let link_rows: Vec<(i64, i64, String, i64, String)> = stmt
-                .query_map(params.as_slice(), |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-                })
-                .map_err(|e| format!("映射 PM 关联失败: {e}"))?
-                .filter_map(|r| r.ok())
-                .collect();
-
-            let link_map: std::collections::HashMap<i64, (i64, String, i64, String)> = link_rows
-                .into_iter()
-                .map(|(todo_id, pm_id, pm_title, pm_proj_id, pm_status)| {
-                    (todo_id, (pm_id, pm_title, pm_proj_id, pm_status))
-                })
-                .collect();
-
-            for item in items.iter_mut() {
-                let item_id = item["id"].as_i64().unwrap_or(0);
-                if let Some(obj) = item.as_object_mut() {
-                    if let Some((pm_id, pm_title, pm_proj_id, pm_status)) = link_map.get(&item_id) {
-                        obj.insert("pmItemId".to_string(), json!(pm_id));
-                        obj.insert("pmItemTitle".to_string(), json!(pm_title));
-                        obj.insert("pmItemProjectId".to_string(), json!(pm_proj_id));
-                        obj.insert("pmItemStatus".to_string(), json!(pm_status));
-                    } else {
-                        obj.insert("pmItemId".to_string(), Value::Null);
-                        obj.insert("pmItemTitle".to_string(), Value::Null);
-                        obj.insert("pmItemProjectId".to_string(), Value::Null);
-                        obj.insert("pmItemStatus".to_string(), Value::Null);
-                    }
-                }
-            }
-        } else {
-            for item in items.iter_mut() {
-                if let Some(obj) = item.as_object_mut() {
-                    obj.insert("pmItemId".to_string(), Value::Null);
-                    obj.insert("pmItemTitle".to_string(), Value::Null);
-                    obj.insert("pmItemProjectId".to_string(), Value::Null);
-                    obj.insert("pmItemStatus".to_string(), Value::Null);
-                }
-            }
-        }
     }
 
     attach_todo_binding_summaries(conn, &mut items)?;
@@ -662,14 +536,6 @@ pub(crate) fn item_create_with_conn(
             sync_item_links(&tx, item_id, &links)?;
         }
 
-        // Set project_id if provided
-        if let Some(project_id) = parse_i64(payload, "projectId") {
-            tx.execute(
-                "UPDATE todo_items SET project_id = ?1 WHERE id = ?2",
-                params![project_id, item_id],
-            )
-            .map_err(|error| format!("更新事项项目失败: {error}"))?;
-        }
         item_id
     } else {
         // One-off
@@ -698,14 +564,6 @@ pub(crate) fn item_create_with_conn(
             sync_item_links(&tx, id, &links)?;
         }
 
-        // Set project_id if provided
-        if let Some(project_id) = parse_i64(payload, "projectId") {
-            tx.execute(
-                "UPDATE todo_items SET project_id = ?1 WHERE id = ?2",
-                params![project_id, id],
-            )
-            .map_err(|error| format!("更新事项项目失败: {error}"))?;
-        }
         id
     };
 
@@ -762,24 +620,6 @@ pub(crate) fn item_update_with_conn(
         )
         .map_err(|e| format!("更新事项类型失败: {e}"))?;
     } else if kind == SERIES_KIND_ONE_OFF && new_kind == SERIES_KIND_RECURRING {
-        // Guard: block one_off -> recurring when PM linked
-        let link_info: Option<(i64, String, i64)> = conn
-            .query_row(
-                "SELECT l.pm_item_id, p.title, p.project_id \
-                 FROM pm_item_todo_links l \
-                 JOIN pm_items p ON p.id = l.pm_item_id \
-                 WHERE l.todo_item_id = ?1",
-                params![id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .map_err(|e| format!("查询 PM 关联失败: {e}"))?;
-        if let Some((_, pm_title, pm_proj_id)) = link_info {
-            return Err(format!(
-                "该任务已关联工作项「{}」（归属项目 #{}），不能改为重复事项，请先解除关联",
-                pm_title, pm_proj_id
-            ));
-        }
         // one_off -> recurring: set series_id = self, update kind
         conn.execute(
             "UPDATE todo_items SET kind=?1, series_id=?2, updated_at=CURRENT_TIMESTAMP WHERE id=?2",
@@ -830,45 +670,6 @@ pub(crate) fn item_update_with_conn(
     }
     if payload.get("assigneeIds").is_some() {
         sync_item_assignees(&conn, id, &parse_assignee_ids(payload))?;
-    }
-
-    // Update project_id if provided
-    if payload.get("projectId").is_some() {
-        let new_project_id = parse_i64(payload, "projectId");
-        let current_project_id = conn
-            .query_row(
-                "SELECT project_id FROM todo_items WHERE id = ?1",
-                params![id],
-                |r| r.get::<_, Option<i64>>(0),
-            )
-            .optional()
-            .map_err(|e| format!("查询事项项目失败: {e}"))?
-            .flatten();
-        // Only block if actually changing to a different project while linked to PM item
-        if new_project_id != current_project_id {
-            let link_info: Option<(i64, String, i64)> = conn
-                .query_row(
-                    "SELECT l.pm_item_id, p.title, p.project_id \
-                     FROM pm_item_todo_links l \
-                     JOIN pm_items p ON p.id = l.pm_item_id \
-                     WHERE l.todo_item_id = ?1",
-                    params![id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-                .optional()
-                .map_err(|e| format!("查询 PM 关联失败: {e}"))?;
-            if let Some((_, pm_title, pm_proj_id)) = link_info {
-                return Err(format!(
-                    "该任务已关联工作项「{}」（归属项目 #{}），切换项目前请先解除关联",
-                    pm_title, pm_proj_id
-                ));
-            }
-        }
-        conn.execute(
-            "UPDATE todo_items SET project_id = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
-            params![new_project_id, id],
-        )
-        .map_err(|error| format!("更新事项项目失败: {error}"))?;
     }
 
     // Update event_at and reminders
@@ -1196,13 +997,6 @@ pub(crate) fn item_delete_with_conn(conn: &Connection, payload: &Value) -> Resul
                                     .map_err(|e| format!("补生成事项失败: {e}"))?;
                                     let new_id = conn.last_insert_rowid();
 
-                                    // Inherit project_id from template item
-                                    conn.execute(
-                                        "UPDATE todo_items SET project_id = (SELECT project_id FROM todo_items WHERE id = ?1) WHERE id = ?2",
-                                        params![tmpl_id, new_id],
-                                    )
-                                    .map_err(|error| format!("继承事项项目失败: {error}"))?;
-
                                     // 使用缓存的支撑表数据
                                     sync_item_assignees(&conn, new_id, &cached_assignee_ids)?;
                                     sync_item_reminders(
@@ -1250,12 +1044,6 @@ pub(crate) fn delete_item_by_id(conn: &Connection, item_id: i64) -> Result<(), S
         params![item_id],
     )
     .map_err(|e| format!("删除提醒事件失败: {e}"))?;
-    // PM-Todo link cleanup (FK CASCADE also handles this, but explicit for clarity)
-    conn.execute(
-        "DELETE FROM pm_item_todo_links WHERE todo_item_id=?1",
-        params![item_id],
-    )
-    .map_err(|e| format!("删除 PM 关联记录失败: {e}"))?;
     conn.execute("DELETE FROM todo_items WHERE id=?1", params![item_id])
         .map_err(|e| format!("删除事项失败: {e}"))?;
     usage::delete_resource(

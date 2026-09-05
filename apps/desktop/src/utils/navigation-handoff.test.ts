@@ -7,7 +7,7 @@ import {
 } from "./navigation-handoff";
 
 const isRealToolId = (toolId: string) =>
-  new Set(["action-center", "formatter", "pm", "todo", "data-dictionary"]).has(toolId);
+  new Set(["action-center", "formatter", "todo", "data-dictionary"]).has(toolId);
 
 function hotkey(overrides: Partial<HotkeyNavigatePayload> = {}): HotkeyNavigatePayload {
   return {
@@ -61,19 +61,17 @@ describe("navigation handoff", () => {
     expect(
       resolveHotkeyNavigation(
         hotkey({
-          target: "pm",
+          target: "todo",
           itemId: "12",
-          projectId: "7",
-          view: "kanban",
           text: "来自 Spotlight",
           source: "clipboard-suggestion",
         }),
         isRealToolId,
       ),
     ).toMatchObject({
-      targetToolId: "pm",
-      focus: { kind: "pm", itemId: 12, projectId: 7, view: "kanban" },
-      pendingInput: { toolId: "pm", text: "来自 Spotlight", source: "clipboard-suggestion" },
+      targetToolId: "todo",
+      focus: { kind: "todo", itemId: 12 },
+      pendingInput: { toolId: "todo", text: "来自 Spotlight", source: "clipboard-suggestion" },
     });
   });
 

@@ -1,4 +1,4 @@
-//! 附件持久化：供 pm_project / pm_item / todo 共用的内容寻址存储。
+//! 附件持久化：供 todo 共用的内容寻址存储。
 //!
 //! 设计要点（见 docs/plans/2026-04-20-rich-description-tiptap-design.md §4~§6）：
 //! - 物理文件按 blake3 前 16 字节 hex 作为文件名，扁平存放在 <data_dir>/attachments/
@@ -67,7 +67,7 @@ fn require_i64(payload: &Value, key: &str) -> Result<i64, String> {
 
 fn validate_owner_type(t: &str) -> Result<(), String> {
     match t {
-        "pm_project" | "pm_item" | "todo" => Ok(()),
+        "todo" => Ok(()),
         other => Err(format!("invalid owner_type: {other}")),
     }
 }
@@ -406,7 +406,7 @@ fn delete_by_owner(payload: &Value) -> Result<Value, String> {
     }))
 }
 
-/// 供其他域（pm.rs / todo.rs / settings.rs 删除路径）事务内直接调用，
+/// 供其他域（todo.rs / settings.rs 删除路径）事务内直接调用，
 /// 避免再走一次 JSON payload → execute 的序列化。
 /// 行为等同 cleanup_orphans(owner_type, owner_id, &[])。
 pub fn delete_by_owner_internal(

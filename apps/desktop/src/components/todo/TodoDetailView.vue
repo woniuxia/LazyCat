@@ -231,55 +231,6 @@
           </div>
         </div>
 
-        <!-- Project & PM Item Card -->
-        <div v-if="item.projectId" class="detail-card project-unified-card">
-          <div class="detail-card-header">
-            <div class="detail-card-icon warning">
-              <el-icon><Briefcase /></el-icon>
-            </div>
-            <span class="detail-card-title">项目归属</span>
-            <span class="project-inline">
-              <span
-                class="project-section-dot"
-                :style="{ backgroundColor: item.projectColor || '#909399' }"
-              />
-              <span class="project-section-name">
-                {{ item.projectName || `项目 #${item.projectId}` }}
-              </span>
-            </span>
-          </div>
-          <div v-if="item.pmItemId" class="pm-section">
-            <div class="pm-section-badge">
-              <el-icon><Link /></el-icon>
-            </div>
-            <span class="pm-section-title">
-              {{ item.pmItemTitle || `#${item.pmItemId}` }}
-            </span>
-            <el-tag
-              size="small"
-              effect="plain"
-              round
-              class="pm-section-status"
-              :style="{
-                backgroundColor: pmStatusColor(item.pmItemStatus) + '15',
-                borderColor: pmStatusColor(item.pmItemStatus) + '40',
-                color: pmStatusColor(item.pmItemStatus),
-              }"
-            >
-              {{ pmStatusLabel(item.pmItemStatus) }}
-            </el-tag>
-            <el-button
-              class="pm-section-jump"
-              size="small"
-              link
-              type="primary"
-              @click="$emit('navigateToPm', item.pmItemId, item.pmItemProjectId)"
-            >
-              跳转 &rarr;
-            </el-button>
-          </div>
-        </div>
-
         <!-- Recurrence Card -->
         <div v-if="hasRepeatRule(item)" class="detail-card">
           <div class="detail-card-header">
@@ -356,14 +307,12 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import {
   AlarmClock,
   Bell,
-  Briefcase,
   Calendar,
   CircleCheck,
   Clock,
   CollectionTag,
   Document,
   Flag,
-  Link,
   Refresh,
   Top,
   User,
@@ -387,33 +336,10 @@ const emit = defineEmits<{
   delete: [item: TodoItem];
   copyTitle: [title: string];
   openLink: [url: string];
-  navigateToPm: [pmItemId: number, pmProjectId: number | null];
   dispatchAction: [item: TodoItem];
 }>();
 
 // --- Formatter helpers ---
-
-function pmStatusColor(status: string | null | undefined): string {
-  if (!status) return "#909399";
-  const map: Record<string, string> = {
-    todo: "#909399",
-    in_progress: "#409eff",
-    done: "#67c23a",
-    cancelled: "#f56c6c",
-  };
-  return map[status] || "#909399";
-}
-
-function pmStatusLabel(status: string | null | undefined): string {
-  if (!status) return "未知";
-  const map: Record<string, string> = {
-    todo: "待办",
-    in_progress: "进行中",
-    done: "已完成",
-    cancelled: "已取消",
-  };
-  return map[status] || status;
-}
 
 function priorityLabel(priority: TodoPriority): string {
   const map: Record<TodoPriority, string> = { P0: "紧急", P1: "高", P2: "中", P3: "低" };
@@ -703,7 +629,6 @@ const hasDetailCards = computed(() => {
     item.description ||
     (item.links?.length ?? 0) > 0 ||
     hasRepeatRule(item) ||
-    !!item.projectId ||
     !!item.actionBinding
   );
 });
@@ -908,53 +833,6 @@ const infoCardTitle = computed(() => {
   font-size: 13px;
   font-weight: 600;
   color: var(--el-text-color-primary);
-}
-.project-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--el-text-color-regular);
-}
-.project-section-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.project-section-name {
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pm-section {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
-  border-top: 1px solid var(--lc-border);
-  background: var(--lc-surface-1);
-}
-.pm-section-badge {
-  color: var(--el-text-color-secondary);
-  font-size: 14px;
-}
-.pm-section-title {
-  font-size: 12px;
-  color: var(--el-text-color-regular);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pm-section-status {
-  flex-shrink: 0;
-}
-.pm-section-jump {
-  flex-shrink: 0;
 }
 .detail-card-body {
   padding: 12px 14px;

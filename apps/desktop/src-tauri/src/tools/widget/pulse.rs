@@ -169,7 +169,7 @@ pub fn start(app: AppHandle) {
     });
 }
 
-/// PM / Todo 副作用末尾调用。
+/// Todo 副作用末尾调用。
 pub fn notify_data_changed(reason: &'static str) {
     if let Some(tx) = EVENT_TX.get() {
         let _ = tx.try_send(reason);
@@ -401,6 +401,6 @@ mod tests {
     #[test]
     fn notify_data_changed_before_start_is_silent() {
         // EVENT_TX 未初始化，调用不应 panic
-        notify_data_changed("pm");
+        notify_data_changed("test");
     }
 }
