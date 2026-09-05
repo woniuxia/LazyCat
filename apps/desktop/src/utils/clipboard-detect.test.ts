@@ -72,7 +72,7 @@ describe("clipboard-detect", () => {
     expect(detectClipboardContent('{"name":"LazyCat"}')?.actions).toEqual([
       {
         kind: "tool",
-        label: "处理与转换",
+        label: "格式化与编辑",
         toolId: "json-workbench",
         toolName: "JSON 工作台",
       },

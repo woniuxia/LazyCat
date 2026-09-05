@@ -81,12 +81,12 @@ const SIDEBAR_ITEMS: SidebarItem[] = [
         {
           id: "json-workbench",
           name: "JSON 工作台",
-          desc: "JSON 处理与转换、Schema 校验和样例生成",
+          desc: "JSON 格式化与编辑、Schema 校验和样例生成",
         },
         {
           id: "data-convert",
           name: "数据格式转换",
-          desc: "CSV、JavaBean 与配置文件格式转换",
+          desc: "CSV、JavaBean、配置文件与 XML/YAML 格式互转",
         },
         { id: "data-dictionary", name: "数据字典", desc: "JSON 数组字段释义与数据检索" },
         { id: "mybatis-helper", name: "MyBatis 助手", desc: "动态 SQL 渲染与占位符展开" },

@@ -10,6 +10,9 @@
       <el-tab-pane label="配置文件互转" name="config" lazy>
         <ConfigConvertPanel />
       </el-tab-pane>
+      <el-tab-pane label="格式互转" name="format" lazy>
+        <FormatConvertPanel />
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -18,6 +21,7 @@
 import { ref, watch } from "vue";
 import ConfigConvertPanel from "./ConfigConvertPanel.vue";
 import CsvJsonPanel from "./CsvJsonPanel.vue";
+import FormatConvertPanel from "./FormatConvertPanel.vue";
 import JavaBeanJsPanel from "./JavaBeanJsPanel.vue";
 import { workbenchTabState, type DataConvertTab } from "./workbenchTabState";
 

@@ -1,7 +1,7 @@
 <template>
   <div class="workbench-panel json-workbench-panel">
     <el-tabs v-model="activeTab" class="workbench-tabs" aria-label="JSON 工作台功能">
-      <el-tab-pane label="处理与转换" name="process">
+      <el-tab-pane label="格式化与编辑" name="process">
         <JsonProcessPanel ref="processPanelRef" />
       </el-tab-pane>
       <el-tab-pane label="JSON Schema" name="schema" lazy>

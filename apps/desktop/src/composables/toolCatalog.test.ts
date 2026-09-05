@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getAllTools, getSidebarItems, isRealToolId } from "./toolCatalog";
+import { getAllToolMap, getAllTools, getSidebarItems, isRealToolId } from "./toolCatalog";
 
 describe("toolCatalog retired workbenches", () => {
   it("removes retired workbenches while keeping API Mock", () => {
@@ -35,6 +35,16 @@ describe("toolCatalog conversion workbenches", () => {
     expect(isRealToolId("json-workbench")).toBe(true);
     expect(isRealToolId("data-convert")).toBe(true);
     expect(isRealToolId("data-dictionary")).toBe(true);
+  });
+
+  it("matches the catalog descriptions to the conversion split", () => {
+    const tools = getAllToolMap();
+
+    expect(tools.get("json-workbench")?.desc).toBe(
+      "JSON 格式化与编辑、Schema 校验和样例生成",
+    );
+    expect(tools.get("json-workbench")?.desc).not.toContain("转换");
+    expect(tools.get("data-convert")?.desc).toContain("XML/YAML");
   });
 
   it.each(["json-process", "json-schema", "csv-json", "java-bean-js", "config-convert"])(

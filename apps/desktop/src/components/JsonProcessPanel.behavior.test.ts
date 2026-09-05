@@ -9,7 +9,6 @@ const harness = vi.hoisted(() => ({
   warning: vi.fn(),
   error: vi.fn(),
   focusLineCalls: [] as Array<{ label: string; args: [number, number?] }>,
-  invoke: vi.fn(),
   gate: vi.fn(),
 }));
 
@@ -30,7 +29,7 @@ vi.mock("element-plus", () => ({
 }));
 
 vi.mock("../bridge/tauri", () => ({
-  invokeToolByChannel: (...args: unknown[]) => harness.invoke(...args),
+  invokeToolByChannel: vi.fn(),
 }));
 
 vi.mock("../utils/jsonProcessTree", () => ({
@@ -167,7 +166,7 @@ async function settle() {
 }
 
 function inputTextarea(root: HTMLElement): HTMLTextAreaElement | null {
-  return root.querySelector<HTMLTextAreaElement>('textarea[data-monaco="输入 JSON / XML / YAML"]');
+  return root.querySelector<HTMLTextAreaElement>('textarea[data-monaco="输入 JSON"]');
 }
 
 function outputTextarea(root: HTMLElement): HTMLTextAreaElement | null {
@@ -196,7 +195,6 @@ beforeEach(async () => {
   harness.warning.mockReset();
   harness.error.mockReset();
   harness.focusLineCalls.length = 0;
-  harness.invoke.mockReset();
   harness.gate.mockImplementation(defaultGate);
   clipboardWrite = vi.fn().mockResolvedValue(undefined);
   clipboardRead = vi.fn().mockResolvedValue("");
@@ -282,22 +280,30 @@ describe("JsonProcessPanel 作为输入回填", () => {
     expect(harness.warning).toHaveBeenCalledWith("已切回文本模式:gate 拒绝");
   });
 
-  it("routes IPC results to the output and keeps copy working", async () => {
+  it("routes transformation results to the output and keeps copy working", async () => {
     const root = mountPanel();
     await setInput(root, '{"name":"lazycat"}');
-    harness.invoke.mockResolvedValue("<note>ok</note>");
-    button(root, "convert-json-to-xml")!.click();
+    button(root, "format-json")!.click();
     await settle();
-
-    expect(harness.invoke).toHaveBeenCalledWith("tool:convert:json-to-xml", {
-      input: '{"name":"lazycat"}',
-    });
-    expect(outputTextarea(root)!.value).toBe("<note>ok</note>");
+    expect(outputTextarea(root)!.value).toBe('{\n  "name": "lazycat"\n}');
 
     button(root, "copy-output")!.click();
     await settle();
-    expect(clipboardWrite).toHaveBeenCalledWith("<note>ok</note>");
+    expect(clipboardWrite).toHaveBeenCalledWith('{\n  "name": "lazycat"\n}');
     expect(harness.success).toHaveBeenLastCalledWith("已复制");
+  });
+
+  it("exposes no format conversion entry points", async () => {
+    const root = mountPanel();
+    for (const action of [
+      "convert-json-to-xml",
+      "convert-xml-to-json",
+      "convert-json-to-yaml",
+      "validate-yaml",
+      "format-yaml",
+    ]) {
+      expect(button(root, action)).toBeNull();
+    }
   });
 });
 
@@ -313,7 +319,7 @@ describe("JsonProcessPanel 解析失败定位", () => {
     expect(harness.error).toHaveBeenCalledWith(expect.stringContaining("JSON 解析失败"));
     expect(harness.focusLineCalls).toHaveLength(1);
     const call = harness.focusLineCalls[0];
-    expect(call.label).toBe("输入 JSON / XML / YAML");
+    expect(call.label).toBe("输入 JSON");
 
     // 与组件同一条推导链:消息自带行列优先,否则按 position 换算
     const message = String(harness.error.mock.calls[0][0]).replace("JSON 解析失败: ", "");

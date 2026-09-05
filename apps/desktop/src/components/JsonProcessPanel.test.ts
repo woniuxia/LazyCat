@@ -30,7 +30,7 @@ describe("JsonProcessPanel source structure", () => {
   it("switches back to text mode before running text operations", () => {
     expect(source).toContain("function ensureTextMode()");
     const occurrences = source.split("ensureTextMode();").length - 1;
-    expect(occurrences).toBeGreaterThanOrEqual(5);
+    expect(occurrences).toBeGreaterThanOrEqual(3);
   });
 
   it("offers recursive JSON field sorting", () => {

@@ -14,7 +14,7 @@ afterEach(() => {
 
 describe("conversion workbench panels", () => {
   it("groups the existing panels under the requested tabs", () => {
-    expect(jsonSource).toContain('label="处理与转换" name="process"');
+    expect(jsonSource).toContain('label="格式化与编辑" name="process"');
     expect(jsonSource).toContain('label="JSON Schema" name="schema"');
     expect(jsonSource).toContain('label="数组过滤" name="array-filter"');
     expect(jsonSource).toContain("<JsonProcessPanel");
@@ -24,9 +24,16 @@ describe("conversion workbench panels", () => {
     expect(dataSource).toContain('label="CSV → JSON" name="csv"');
     expect(dataSource).toContain('label="JavaBean / JSON / JS" name="java-bean"');
     expect(dataSource).toContain('label="配置文件互转" name="config"');
+    expect(dataSource).toContain('label="格式互转" name="format"');
     expect(dataSource).toContain("<CsvJsonPanel");
     expect(dataSource).toContain("<JavaBeanJsPanel");
     expect(dataSource).toContain("<ConfigConvertPanel");
+    expect(dataSource).toContain("<FormatConvertPanel");
+  });
+
+  it("leaves no conversion channels in the JSON processing panel", () => {
+    expect(jsonProcessSource).not.toContain("tool:convert:");
+    expect(jsonProcessSource).not.toContain("convert-json-to-xml");
   });
 
   it("defaults to the first tab and retains changes in module state", () => {

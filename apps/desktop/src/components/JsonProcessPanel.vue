@@ -8,19 +8,6 @@
         <el-button data-action="minify-json" @click="minifyJson">JSON 压缩</el-button>
         <el-button data-action="sort-fields" @click="sortJsonFields">字段排序</el-button>
         <el-divider direction="vertical" />
-        <el-button data-action="convert-json-to-xml" @click="callIpc('tool:convert:json-to-xml')"
-          >JSON → XML</el-button
-        >
-        <el-button data-action="convert-xml-to-json" @click="callIpc('tool:convert:xml-to-json')"
-          >XML → JSON</el-button
-        >
-        <el-divider direction="vertical" />
-        <el-button data-action="convert-json-to-yaml" @click="callIpc('tool:convert:json-to-yaml')"
-          >JSON → YAML</el-button
-        >
-        <el-button data-action="validate-yaml" @click="validateYaml">YAML 校验</el-button>
-        <el-button data-action="format-yaml" @click="formatYaml">YAML 格式化</el-button>
-        <el-divider direction="vertical" />
         <el-segmented
           :model-value="inputMode"
           :options="INPUT_MODE_OPTIONS"
@@ -44,7 +31,7 @@
           ref="inputEditorRef"
           v-model="input"
           language="json"
-          aria-label="输入 JSON / XML / YAML"
+          aria-label="输入 JSON"
         />
         <JsonTreeViewer
           v-else
@@ -119,7 +106,6 @@ const jsonProcessState = { input: "", output: "" };
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { Back, CopyDocument, DocumentCopy } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
-import { invokeToolByChannel } from "../bridge/tauri";
 import JsonTreeViewer from "./common/JsonTreeViewer.vue";
 import MonacoPane from "./MonacoPane.vue";
 import { jsonParseErrorPosition, stringifyJsonWithSortedKeys } from "../utils/jsonProcess";
@@ -322,62 +308,6 @@ function sortJsonFields() {
     const message = error instanceof Error ? error.message : String(error);
     ElMessage.error(`JSON 解析失败: ${message}`);
     focusInputError(error, true);
-  }
-}
-
-async function callIpc(channel: string) {
-  ensureTextMode();
-  if (!input.value.trim()) return;
-  try {
-    output.value = String(await invokeToolByChannel(channel, { input: input.value }));
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    ElMessage.error(message);
-    focusInputError(error, false);
-  }
-}
-
-async function validateYaml() {
-  ensureTextMode();
-  if (!input.value.trim()) {
-    ElMessage.warning("请输入 YAML 内容");
-    return;
-  }
-  try {
-    const data = (await invokeToolByChannel("tool:convert:yaml-validate", {
-      input: input.value,
-    })) as { valid: boolean; error: { line: number; message: string } | null };
-    if (data.valid) {
-      ElMessage.success("YAML 语法正确");
-    } else {
-      ElMessage.error(`YAML 语法错误: ${data.error?.message ?? "未知错误"}`);
-      if (data.error?.line) {
-        void nextTick(() => inputEditorRef.value?.focusLine(data.error.line));
-      }
-    }
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    ElMessage.error(message);
-    focusInputError(error, false);
-  }
-}
-
-async function formatYaml() {
-  ensureTextMode();
-  if (!input.value.trim()) {
-    ElMessage.warning("请输入 YAML 内容");
-    return;
-  }
-  try {
-    const data = (await invokeToolByChannel("tool:convert:yaml-format", {
-      input: input.value,
-      indent: 2,
-    })) as { output: string };
-    output.value = data.output;
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    ElMessage.error(message);
-    focusInputError(error, false);
   }
 }
 
