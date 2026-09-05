@@ -36,7 +36,7 @@ fn sync_all_shortcuts(app: &tauri::AppHandle) -> Result<(), String> {
                     return;
                 }
                 if name_owned == "spotlight" {
-                    window_manager::show_spotlight(app_handle);
+                    window_manager::show_spotlight(app_handle, false);
                     return;
                 }
                 if name_owned == "reference-card" {

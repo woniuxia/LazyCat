@@ -66,6 +66,9 @@ pub(crate) const SPOTLIGHT_LABEL: &str = "spotlight";
 const SPOTLIGHT_TITLE: &str = "Spotlight";
 const SPOTLIGHT_WIDTH: i64 = 560;
 const SPOTLIGHT_HEIGHT: i64 = 420;
+// 主窗口 TopBar 的 CSS 高度（styles/topbar.css），及面板与 TopBar 下缘的间距
+const SPOTLIGHT_TOPBAR_HEIGHT: i64 = 48;
+const SPOTLIGHT_TOPBAR_GAP: i64 = 8;
 
 pub(crate) fn expected_window_title(window_label: &str) -> Option<&'static str> {
     if window_label.starts_with(reference_card::REFERENCE_CARD_PREFIX) {
@@ -279,6 +282,47 @@ fn position_spotlight(window: &WebviewWindow) {
     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
 }
 
+/// 点击主窗口 search-box 呼出时使用：面板水平居中于主窗口内容区，
+/// 顶部紧贴 TopBar 下缘（TopBar 高度按 DPI 缩放换算为物理像素）。
+fn spotlight_position_over_main(
+    main_x: i64,
+    main_y: i64,
+    main_width: i64,
+    scale_factor: f64,
+) -> (i32, i32) {
+    let top_bar = (SPOTLIGHT_TOPBAR_HEIGHT as f64 * scale_factor).round() as i64;
+    let gap = (SPOTLIGHT_TOPBAR_GAP as f64 * scale_factor).round() as i64;
+    let x = main_x + ((main_width - SPOTLIGHT_WIDTH).max(0)) / 2;
+    let y = main_y + top_bar + gap;
+    (clamp_i64_to_i32(x), clamp_i64_to_i32(y))
+}
+
+fn position_spotlight_over_main(window: &WebviewWindow, app: &AppHandle) {
+    let Some(main) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        position_spotlight(window);
+        return;
+    };
+    if main.is_minimized().unwrap_or(true) {
+        position_spotlight(window);
+        return;
+    }
+    let (Ok(position), Ok(size), Ok(scale)) = (
+        main.inner_position(),
+        main.inner_size(),
+        main.scale_factor(),
+    ) else {
+        position_spotlight(window);
+        return;
+    };
+    let (x, y) = spotlight_position_over_main(
+        position.x as i64,
+        position.y as i64,
+        size.width as i64,
+        scale,
+    );
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
 pub(crate) fn build_spotlight_window(app: &AppHandle) -> Option<WebviewWindow> {
     let builder = WebviewWindowBuilder::new(app, SPOTLIGHT_LABEL, spotlight_url())
         .title(SPOTLIGHT_TITLE)
@@ -294,7 +338,7 @@ pub(crate) fn build_spotlight_window(app: &AppHandle) -> Option<WebviewWindow> {
     Some(window)
 }
 
-pub(crate) fn show_spotlight(app: &AppHandle) {
+pub(crate) fn show_spotlight(app: &AppHandle, anchor_main_window: bool) {
     let app_handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(window) = app_handle.get_webview_window(SPOTLIGHT_LABEL) {
@@ -304,7 +348,11 @@ pub(crate) fn show_spotlight(app: &AppHandle) {
                 let _ = window.hide();
                 return;
             }
-            position_spotlight(&window);
+            if anchor_main_window {
+                position_spotlight_over_main(&window, &app_handle);
+            } else {
+                position_spotlight(&window);
+            }
             let _ = window.show();
             let _ = window.set_focus();
             #[cfg(windows)]
@@ -316,6 +364,9 @@ pub(crate) fn show_spotlight(app: &AppHandle) {
         let Some(window) = build_spotlight_window(&app_handle) else {
             return;
         };
+        if anchor_main_window {
+            position_spotlight_over_main(&window, &app_handle);
+        }
         let _ = window.show();
         let _ = window.set_focus();
         #[cfg(windows)]
@@ -325,7 +376,7 @@ pub(crate) fn show_spotlight(app: &AppHandle) {
 
 #[tauri::command]
 pub(crate) fn spotlight_open(app: tauri::AppHandle) -> Result<(), String> {
-    show_spotlight(&app);
+    show_spotlight(&app, true);
     Ok(())
 }
 
@@ -645,10 +696,27 @@ pub(crate) fn spotlight_close(app: tauri::AppHandle) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        decide_main_window_shortcut, CursorMonitorRelation, HotkeyNavigatePayload,
-        MainWindowShortcutDecision, MainWindowShortcutMode,
+        decide_main_window_shortcut, spotlight_position_over_main, CursorMonitorRelation,
+        HotkeyNavigatePayload, MainWindowShortcutDecision, MainWindowShortcutMode,
     };
     use serde_json::json;
+
+    #[test]
+    fn spotlight_over_main_centers_horizontally_below_topbar() {
+        assert_eq!(spotlight_position_over_main(100, 200, 1360, 1.0), (500, 256));
+    }
+
+    #[test]
+    fn spotlight_over_main_scales_topbar_offset_with_dpi() {
+        let (x, y) = spotlight_position_over_main(0, 0, 1360, 1.5);
+        assert_eq!(x, 400);
+        assert_eq!(y, 48 * 3 / 2 + 8 * 3 / 2);
+    }
+
+    #[test]
+    fn spotlight_over_main_keeps_left_edge_when_main_is_narrower() {
+        assert_eq!(spotlight_position_over_main(50, 0, 400, 1.0), (50, 56));
+    }
 
     #[test]
     fn toggle_same_screen_and_focused_hides() {
