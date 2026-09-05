@@ -7,13 +7,6 @@
         >
         <el-button data-action="minify-json" @click="minifyJson">JSON 压缩</el-button>
         <el-button data-action="sort-fields" @click="sortJsonFields">字段排序</el-button>
-        <el-divider direction="vertical" />
-        <el-segmented
-          :model-value="inputMode"
-          :options="INPUT_MODE_OPTIONS"
-          aria-label="输入模式"
-          @update:model-value="setInputMode($event as InputMode)"
-        />
       </el-space>
     </div>
     <div class="editor-area">
@@ -24,6 +17,13 @@
             <el-button size="small" :icon="DocumentCopy" data-action="paste-input" @click="pasteIntoInput"
               >粘贴</el-button
             >
+            <el-segmented
+              size="small"
+              :model-value="inputMode"
+              :options="INPUT_MODE_OPTIONS"
+              aria-label="输入模式"
+              @update:model-value="setInputMode($event as InputMode)"
+            />
           </div>
         </div>
         <MonacoPane
