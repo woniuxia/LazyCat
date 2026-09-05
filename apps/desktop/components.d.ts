@@ -186,10 +186,6 @@ declare module 'vue' {
     VaultLockScreen: typeof import('./src/components/VaultLockScreen.vue')['default']
     VaultPanel: typeof import('./src/components/VaultPanel.vue')['default']
     VaultSecuritySettingsDialog: typeof import('./src/components/VaultSecuritySettingsDialog.vue')['default']
-    WidgetCanvas: typeof import('./src/components/WidgetCanvas.vue')['default']
-    WidgetExtensionSlot: typeof import('./src/components/WidgetExtensionSlot.vue')['default']
-    WidgetPanel: typeof import('./src/components/WidgetPanel.vue')['default']
-    WidgetTodoList: typeof import('./src/components/WidgetTodoList.vue')['default']
   }
   export interface GlobalDirectives {
     vLoading: typeof import('element-plus/es')['ElLoadingDirective']

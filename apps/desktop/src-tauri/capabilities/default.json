@@ -7,8 +7,7 @@
     "global-notification",
     "quick-capture",
     "reference-card-*",
-    "spotlight",
-    "widget"
+    "spotlight"
   ],
   "permissions": [
     "core:default",

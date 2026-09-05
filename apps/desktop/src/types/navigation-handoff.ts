@@ -23,15 +23,6 @@ export interface PendingToolInput {
   meta?: Record<string, unknown>;
 }
 
-export interface WidgetNavigatePayload {
-  kind: string;
-  toolId?: string;
-}
-
-export type WidgetNavigationIntent =
-  | { kind: "open-tool"; toolId: string }
-  | { kind: "open-todo-create" };
-
 export type ActionCenterNavigationTarget =
   | { kind: "combination"; combinationId: number }
   | { kind: "run"; runId: string };

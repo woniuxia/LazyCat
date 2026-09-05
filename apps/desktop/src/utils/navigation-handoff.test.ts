@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HotkeyNavigatePayload } from "./hotkeyNavigate";
-import {
-  normalizeActionDispatchRequest,
-  normalizeWidgetNavigation,
-  resolveHotkeyNavigation,
-} from "./navigation-handoff";
+import { normalizeActionDispatchRequest, resolveHotkeyNavigation } from "./navigation-handoff";
 
 const isRealToolId = (toolId: string) =>
   new Set(["action-center", "formatter", "todo", "data-dictionary"]).has(toolId);
@@ -42,18 +38,6 @@ describe("navigation handoff", () => {
         { dispatchId: "dispatch-2", targetToolId: "unknown", targetId: "1" },
         isRealToolId,
       ),
-    ).toBeNull();
-  });
-
-  it("keeps widget navigation discriminated and rejects unknown tools", () => {
-    expect(normalizeWidgetNavigation({ kind: "open-todo-create" }, isRealToolId)).toEqual({
-      kind: "open-todo-create",
-    });
-    expect(
-      normalizeWidgetNavigation({ kind: "open-tool", toolId: "formatter" }, isRealToolId),
-    ).toEqual({ kind: "open-tool", toolId: "formatter" });
-    expect(
-      normalizeWidgetNavigation({ kind: "open-tool", toolId: "unknown" }, isRealToolId),
     ).toBeNull();
   });
 

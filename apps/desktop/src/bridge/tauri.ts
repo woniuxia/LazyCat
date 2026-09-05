@@ -509,18 +509,6 @@ const CHANNEL_MAP: Record<string, { domain: string; action: string }> = {
     domain: "test_email_assistant",
     action: "delete_email_template",
   },
-  "tool:widget:dashboard-data": { domain: "widget", action: "dashboard_data" },
-  "tool:widget:apply": { domain: "widget", action: "apply" },
-  "tool:widget:pause": { domain: "widget", action: "pause" },
-  "tool:widget:resume": { domain: "widget", action: "resume" },
-  "tool:widget:status": { domain: "widget", action: "status" },
-  "tool:widget:enable": { domain: "widget", action: "enable" },
-  "tool:widget:disable": { domain: "widget", action: "disable" },
-  "tool:widget:get-config": { domain: "widget", action: "get_config" },
-  "tool:widget:set-config": { domain: "widget", action: "set_config" },
-  "tool:widget:set-privacy-mask": { domain: "widget", action: "set_privacy_mask" },
-  "tool:widget:diagnostics": { domain: "widget", action: "diagnostics" },
-  "tool:widget:reposition": { domain: "widget", action: "reposition" },
 };
 
 export async function invokeToolByChannel<TResponse = unknown>(

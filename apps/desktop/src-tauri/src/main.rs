@@ -346,9 +346,6 @@ fn main() {
             background::start_clipboard_monitor(app.handle().clone());
             tools::vault::start_auto_lock_monitor(app.handle().clone());
 
-            // 启动挂件统一脉冲调度（心跳 + 事件 debounce + 看门狗 + 跨日立刷）
-            tools::widget::pulse::start(app.handle().clone());
-
             // 延迟预创建 spotlight 隐藏窗口，首次呼出仅需 show/focus，避免 WebView 冷启动延迟
             let app_for_preload = app.handle().clone();
             std::thread::spawn(move || {
@@ -396,13 +393,12 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app_handle, event| {
-            // 应用退出时取消长任务并销毁挂件窗口
+        .run(|_app_handle, event| {
+            // 应用退出时取消长任务
             if let RunEvent::ExitRequested { .. } = event {
                 tools::release_package_runtime::on_app_exit();
                 tools::access_path_diagnostics::runtime::on_app_exit();
                 tools::request_forward::on_app_exit();
-                tools::widget::on_app_exit(app_handle);
             }
         });
 }

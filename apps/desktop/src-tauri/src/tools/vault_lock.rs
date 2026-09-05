@@ -1,6 +1,6 @@
 use rusqlite::{Connection, OptionalExtension};
 
-use super::widget::guards::SystemInputSnapshot;
+use super::system_idle::SystemInputSnapshot;
 
 const ACTIVITY_ENABLED_KEY: &str = "vault_activity_lock_enabled";
 const ACTIVITY_MINUTES_KEY: &str = "vault_activity_lock_minutes";

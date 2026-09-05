@@ -5,11 +5,9 @@ import type { ActionDispatchRequest } from "../types/action-center";
 import type {
   ActionCenterNavigationTarget,
   PendingToolInput,
-  WidgetNavigationIntent,
 } from "../types/navigation-handoff";
 import {
   normalizeActionDispatchRequest,
-  normalizeWidgetNavigation,
   resolveHotkeyNavigation,
   type HotkeyNavigationIntent,
   type ToolIdValidator,
@@ -24,7 +22,6 @@ export interface NavigationHandoffHandlers {
   isRealToolId: ToolIdValidator;
   onActionCenterDispatch: (request: ActionDispatchRequest) => void;
   onInvalidActionCenterDispatch?: () => void;
-  onWidgetNavigate: (intent: WidgetNavigationIntent) => void;
   onHotkeyNavigate: (intent: HotkeyNavigationIntent) => void | Promise<void>;
 }
 
@@ -43,12 +40,6 @@ function registerNavigationListeners(handlers: NavigationHandoffHandlers): Promi
         const request = normalizeActionDispatchRequest(payload, handlers.isRealToolId);
         if (request) handlers.onActionCenterDispatch(request);
         else handlers.onInvalidActionCenterDispatch?.();
-      }),
-    ),
-    Promise.resolve().then(() =>
-      listen<unknown>(APP_EVENTS.WIDGET_NAVIGATE, ({ payload }) => {
-        const intent = normalizeWidgetNavigation(payload, handlers.isRealToolId);
-        if (intent) handlers.onWidgetNavigate(intent);
       }),
     ),
     Promise.resolve().then(() =>
@@ -162,6 +153,5 @@ export function useNavigationHandoff() {
 export type {
   ActionCenterNavigationTarget,
   PendingToolInput,
-  WidgetNavigationIntent,
 } from "../types/navigation-handoff";
 export type { HotkeyNavigationIntent } from "../utils/navigation-handoff";

@@ -3,8 +3,6 @@ import type {
   ActionCenterNavigationTarget,
   PendingToolInput,
   PendingInputSource,
-  WidgetNavigationIntent,
-  WidgetNavigatePayload,
 } from "../types/navigation-handoff";
 import type { HotkeyNavigatePayload } from "./hotkeyNavigate";
 
@@ -56,21 +54,6 @@ export function normalizeActionDispatchRequest(
   if (!isRealToolId(targetToolId)) return null;
 
   return { dispatchId, actionType, targetToolId, targetId };
-}
-
-export function normalizeWidgetNavigation(
-  payload: unknown,
-  isRealToolId: ToolIdValidator,
-): WidgetNavigationIntent | null {
-  const record = asRecord(payload) as Partial<WidgetNavigatePayload> | null;
-  if (!record || typeof record.kind !== "string") return null;
-
-  if (record.kind === "open-todo-create") {
-    return { kind: "open-todo-create" };
-  }
-  if (record.kind !== "open-tool" || typeof record.toolId !== "string") return null;
-  if (!isRealToolId(record.toolId)) return null;
-  return { kind: "open-tool", toolId: record.toolId };
 }
 
 export function normalizeHotkeyNavigatePayload(

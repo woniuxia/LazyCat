@@ -58,7 +58,6 @@ const toolRegistry: Record<string, Component> = {
   inbox: defineAsyncComponent(() => import("./components/InboxPanel.vue")),
   maven: defineAsyncComponent(() => import("./components/MavenPanel.vue")),
   hotkey: defineAsyncComponent(() => import("./components/HotkeyPanel.vue")),
-  widget: defineAsyncComponent(() => import("./components/WidgetPanel.vue")),
   "release-package": defineAsyncComponent(() => import("./components/ReleasePackagePanel.vue")),
   "action-center": defineAsyncComponent(() => import("./components/ActionCenterPanel.vue")),
   "test-email-assistant": defineAsyncComponent(

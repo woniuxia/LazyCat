@@ -1,7 +1,8 @@
-//! 防护检测模块
+//! 系统状态防护检测（空闲 / 锁屏 / 前台全屏）
 //!
-//! 合并 fullscreen.rs / lock.rs / idle.rs 三个模块。
-//! 提供四个公开函数：
+//! 自原挂件模块的 guards.rs 平移而来，作为中立共享位置；
+//! 当前消费方：Vault 系统空闲锁。
+//! 提供五个公开函数：
 //! - `fullscreen_busy_app()` — 全屏切净检测，返回触发的进程名/原因；None = 未触发
 //! - `is_fullscreen_busy()` — `fullscreen_busy_app().is_some()` 的快捷封装
 //! - `is_locked()` — 锁屏检测（OpenInputDesktop）
@@ -18,7 +19,9 @@ pub struct SystemInputSnapshot {
 
 #[cfg(windows)]
 pub use imp::fullscreen_busy_app;
+// 挂件移除后 bin 内暂无 is_locked 消费方；作为模块公开能力保留（见模块注释）。
 #[cfg(windows)]
+#[allow(unused_imports)]
 pub use imp::is_locked;
 #[cfg(windows)]
 pub use imp::try_system_input_snapshot;
@@ -81,11 +84,10 @@ mod imp {
     };
 
     use super::SystemInputSnapshot;
-    use crate::tools::widget::config;
 
     // ── 全屏切净检测（原 fullscreen.rs） ──────────
 
-    /// 三层判定：通知状态 / 前台窗口覆盖全屏 / 黑名单进程。
+    /// 两层判定：通知状态 / 前台窗口覆盖全屏。
     /// 返回 `Some(进程名 或 原因标签)` 表示需要切净，`None` 表示无需切净。
     pub fn fullscreen_busy_app() -> Option<String> {
         // 通知状态：拿不到具体进程名，先取前台进程兜底；仍取不到则给标签。
@@ -95,10 +97,6 @@ mod imp {
         // 前台全屏窗口：拿前台进程名，取不到给标签。
         if check_foreground_full_screen() {
             return Some(foreground_process_name().unwrap_or_else(|| "前台全屏窗口".into()));
-        }
-        // 黑名单：直接拿前台进程名（命中时必然有值）。
-        if let Some(name) = check_foreground_blacklisted() {
-            return Some(name);
         }
         None
     }
@@ -140,24 +138,6 @@ mod imp {
                 && rect.top == info.rcMonitor.top
                 && rect.right == info.rcMonitor.right
                 && rect.bottom == info.rcMonitor.bottom
-        }
-    }
-
-    fn check_foreground_blacklisted() -> Option<String> {
-        let cfg = config::read_config();
-        if cfg.fullscreen_blacklist.is_empty() {
-            return None;
-        }
-        let name = foreground_process_name()?;
-        let lower = name.to_ascii_lowercase();
-        if cfg
-            .fullscreen_blacklist
-            .iter()
-            .any(|raw| raw.to_ascii_lowercase() == lower)
-        {
-            Some(name)
-        } else {
-            None
         }
     }
 

@@ -15,7 +15,6 @@ use items::*;
 use reminders::*;
 use taxonomy::*;
 
-pub use helpers::is_open_status;
 pub use reminders::sync_item_reminders;
 pub(crate) use types::ReminderActionSummary;
 pub use types::ReminderDispatch;

@@ -18,12 +18,6 @@ export const APP_EVENTS = {
   SPOTLIGHT_RESET: "spotlight-reset",
   /** 仅前端：Spotlight 窗口 -> 主窗口 payload { name: string } */
   HOSTS_APPLIED: "hosts-applied",
-  /** Rust -> Widget 窗口：颜色模式 payload string */
-  WIDGET_COLOR_MODE: "widget://color-mode",
-  /** Rust -> Widget 窗口：仪表盘数据 payload WidgetDashboardData */
-  WIDGET_DASHBOARD_DATA: "widget://dashboard-data",
-  /** Rust -> 主窗口：Widget 快捷导航 payload { kind: string; toolId?: string } */
-  WIDGET_NAVIGATE: "widget://navigate",
   /** Rust -> 启动诊断的窗口：访问链路诊断运行快照 */
   ACCESS_PATH_DIAGNOSIS_SNAPSHOT: "access-path-diagnosis://snapshot",
   RELEASE_PACKAGE_LOG: "release-package://log",

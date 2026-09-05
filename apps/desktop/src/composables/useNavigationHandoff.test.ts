@@ -23,7 +23,6 @@ const handlers = () => ({
   isRealToolId: (toolId: string) => toolId === "formatter" || toolId === "todo",
   onActionCenterDispatch: vi.fn(),
   onInvalidActionCenterDispatch: vi.fn(),
-  onWidgetNavigate: vi.fn(),
   onHotkeyNavigate: vi.fn(),
 });
 
@@ -47,14 +46,13 @@ describe("useNavigationHandoff", () => {
     const current = handlers();
     await startNavigationHandoffListeners(current);
 
-    expect(listenMock).toHaveBeenCalledTimes(3);
+    expect(listenMock).toHaveBeenCalledTimes(2);
     emit(APP_EVENTS.ACTION_CENTER_DISPATCH_REQUEST, {
       dispatchId: "dispatch-1",
       actionType: "release_package.run",
       targetToolId: "formatter",
       targetId: "42",
     });
-    emit(APP_EVENTS.WIDGET_NAVIGATE, { kind: "open-todo-create" });
     emit(APP_EVENTS.HOTKEY_NAVIGATE, {
       target: "todo",
       didMoveToCursorMonitor: false,
@@ -66,13 +64,12 @@ describe("useNavigationHandoff", () => {
     expect(current.onActionCenterDispatch).toHaveBeenCalledWith(
       expect.objectContaining({ dispatchId: "dispatch-1" }),
     );
-    expect(current.onWidgetNavigate).toHaveBeenCalledWith({ kind: "open-todo-create" });
     expect(current.onHotkeyNavigate).toHaveBeenCalledWith(
       expect.objectContaining({ targetToolId: "todo" }),
     );
 
     stopNavigationHandoffListeners();
-    expect(disposers).toHaveLength(3);
+    expect(disposers).toHaveLength(2);
     for (const dispose of disposers) expect(dispose).toHaveBeenCalledTimes(1);
   });
 
@@ -88,7 +85,7 @@ describe("useNavigationHandoff", () => {
       targetId: "42",
     });
 
-    expect(listenMock).toHaveBeenCalledTimes(3);
+    expect(listenMock).toHaveBeenCalledTimes(2);
     expect(current.onInvalidActionCenterDispatch).toHaveBeenCalledTimes(1);
     expect(current.onActionCenterDispatch).not.toHaveBeenCalled();
   });

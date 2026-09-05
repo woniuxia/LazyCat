@@ -18,8 +18,6 @@ if (currentView === "global-notification") {
   import("./QuickCaptureApp").then(({ default: mount }) => mount());
 } else if (currentView === "reference-card") {
   import("./ReferenceCardApp").then(({ default: mount }) => mount());
-} else if (currentView === "widget-canvas") {
-  import("./WidgetCanvasApp").then(({ default: mount }) => mount());
 } else {
   createApp(App).mount("#app");
 }

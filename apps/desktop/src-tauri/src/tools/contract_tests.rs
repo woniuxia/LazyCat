@@ -1,11 +1,10 @@
-use super::{supported_actions, TODO_WIDGET_REFRESH_ACTIONS};
+use super::supported_actions;
 use crate::events;
 use regex::Regex;
 use std::collections::HashSet;
 use std::path::Path;
 
-const SYNC_GUIDE: &str =
-    "新增 action 需同步：模块 supported_actions、bridge/tauri.ts CHANNEL_MAP、（写操作）mod.rs 挂件白名单";
+const SYNC_GUIDE: &str = "新增 action 需同步：模块 supported_actions、bridge/tauri.ts CHANNEL_MAP";
 
 const DOMAINS: &[&str] = &[
     "action_center",
@@ -50,7 +49,6 @@ const DOMAINS: &[&str] = &[
     "inbox",
     "attachments",
     "system",
-    "widget",
 ];
 
 const EXEMPT: &[(&str, &str)] = &[
@@ -159,17 +157,6 @@ fn rust_events_are_declared_on_frontend() {
         assert!(
             frontend_events.contains(*event),
             "Rust 事件未在前端 APP_EVENTS 声明：{event}。事件名需同步 src/bridge/events.ts 与 src-tauri/src/events.rs"
-        );
-    }
-}
-
-#[test]
-fn widget_refresh_whitelists_are_supported_actions() {
-    let todo_actions = supported_actions("todo").expect("todo supported actions");
-    for action in TODO_WIDGET_REFRESH_ACTIONS {
-        assert!(
-            todo_actions.contains(action),
-            "Todo 挂件刷新白名单 action 未被 todo 支持：{action}。{SYNC_GUIDE}"
         );
     }
 }

@@ -15,7 +15,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::helpers::db_conn;
 use super::usage::{self, UsageKey, ACTION_COPY, ACTION_REVEAL, RESOURCE_VAULT_ENTRY};
 use super::vault_lock::{expired_reason, load_config, LockReason, VaultLockConfig};
-use super::widget::guards::{try_system_input_snapshot, SystemInputSnapshot};
+use super::system_idle::{try_system_input_snapshot, SystemInputSnapshot};
 
 // --- Tag helper functions ---
 
@@ -1646,7 +1646,7 @@ pub fn force_lock() {
 mod tests {
     use super::*;
     use crate::tools::vault_lock::{LockReason, VaultLockConfig};
-    use crate::tools::widget::guards::SystemInputSnapshot;
+    use crate::tools::system_idle::SystemInputSnapshot;
     use serde_json::json;
     use std::time::Duration;
 

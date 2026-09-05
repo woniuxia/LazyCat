@@ -46,6 +46,7 @@ pub mod settings;
 pub mod snippets;
 pub mod sql_entity;
 pub mod system;
+pub mod system_idle;
 pub mod test_email_assistant;
 pub mod text;
 pub mod time;
@@ -53,17 +54,11 @@ pub mod todo;
 pub mod usage;
 pub mod vault;
 mod vault_lock;
-pub mod widget;
 
 use serde_json::Value;
 
 pub fn execute_tool(domain: &str, action: &str, payload: &Value) -> Result<Value, String> {
-    let result = dispatch_tool(domain, action, payload);
-    // 数据变更类 action 成功后通知挂件：5s 静默后立刷一次
-    if result.is_ok() && todo_data_changed(domain, action) {
-        widget::pulse::notify_data_changed(domain_static(domain));
-    }
-    result
+    dispatch_tool(domain, action, payload)
 }
 
 fn dispatch_tool(domain: &str, action: &str, payload: &Value) -> Result<Value, String> {
@@ -111,7 +106,6 @@ fn dispatch_tool(domain: &str, action: &str, payload: &Value) -> Result<Value, S
         "inbox" => inbox::execute(action, payload),
         "attachments" => attachments::execute(action, payload),
         "system" => system::execute(action, payload),
-        "widget" => widget::execute(action, payload),
         _ => Err(format!("unsupported command: {domain}.{action}")),
     }
 }
@@ -162,31 +156,7 @@ pub fn supported_actions(domain: &str) -> Option<&'static [&'static str]> {
         "inbox" => Some(inbox::supported_actions()),
         "attachments" => Some(attachments::supported_actions()),
         "system" => Some(system::supported_actions()),
-        "widget" => Some(widget::supported_actions()),
         _ => None,
-    }
-}
-
-/// 判定是否要通知挂件刷新；只对真正改写 Todo 数据的 action 触发。
-///
-/// 故意排除纯查询（item_list 等只读 action），避免无意义的合成请求。
-const TODO_WIDGET_REFRESH_ACTIONS: &[&str] = &[
-    "item_create",
-    "item_update",
-    "item_change_status",
-    "item_toggle_pin",
-    "item_delete",
-];
-
-fn todo_data_changed(domain: &str, action: &str) -> bool {
-    domain == "todo" && TODO_WIDGET_REFRESH_ACTIONS.contains(&action)
-}
-
-/// 把 domain &str 升级为 'static str（仅 todo 一个值，匹配 events::notify 签名）。
-fn domain_static(domain: &str) -> &'static str {
-    match domain {
-        "todo" => "todo",
-        _ => "other",
     }
 }
 
@@ -200,7 +170,6 @@ pub fn execute_tool_with_app(
         "action_center" => action_center::execute_with_app(action, payload, app),
         "release_package" => release_package::execute_with_app(action, payload, app),
         "settings" => settings::execute_with_app(action, payload, app),
-        "widget" => widget::execute_with_app(action, payload, app),
         _ => execute_tool(domain, action, payload),
     }
 }

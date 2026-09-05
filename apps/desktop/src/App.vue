@@ -461,14 +461,6 @@ onMounted(async () => {
     onInvalidActionCenterDispatch: () => {
       ElMessage.error("动作请求的目标工具无效");
     },
-    onWidgetNavigate: (intent) => {
-      if (intent.kind === "open-tool") {
-        onSelect(intent.toolId);
-      } else {
-        navigationHandoff.requestTodoCreate();
-        onSelect("todo");
-      }
-    },
     onHotkeyNavigate: handleHotkeyNavigate,
   });
   try {
