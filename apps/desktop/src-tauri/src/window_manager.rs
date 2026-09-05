@@ -36,19 +36,6 @@ fn clamp_i64_to_i32(value: i64) -> i32 {
 
 pub(crate) const MAIN_WINDOW_LABEL: &str = "main";
 const MAIN_WINDOW_TITLE: &str = "Lazycat 懒猫";
-const POMODORO_PROMPT_MARGIN: i64 = 16;
-
-const POMODORO_PROMPT_LABEL: &str = "pomodoro-prompt";
-const POMODORO_PROMPT_TITLE: &str = "番茄钟";
-const POMODORO_PROMPT_WIDTH: i64 = 420;
-const POMODORO_PROMPT_HEIGHT: i64 = 260;
-const POMODORO_PROMPT_VIEW_SCRIPT: &str = r#"
-window.__LAZYCAT_VIEW__ = 'pomodoro-prompt';
-if (!window.location.search.includes('view=pomodoro-prompt')) {
-  const hash = window.location.hash || '';
-  window.history.replaceState(window.history.state, '', `${window.location.pathname}?view=pomodoro-prompt${hash}`);
-}
-"#;
 
 const QUICK_CAPTURE_LABEL: &str = "quick-capture";
 const QUICK_CAPTURE_TITLE: &str = "快速捕获";
@@ -77,7 +64,6 @@ pub(crate) fn expected_window_title(window_label: &str) -> Option<&'static str> 
     match window_label {
         MAIN_WINDOW_LABEL => Some(MAIN_WINDOW_TITLE),
         GLOBAL_NOTIFICATION_LABEL => Some(GLOBAL_NOTIFICATION_TITLE),
-        POMODORO_PROMPT_LABEL => Some(POMODORO_PROMPT_TITLE),
         QUICK_CAPTURE_LABEL => Some(QUICK_CAPTURE_TITLE),
         SPOTLIGHT_LABEL => Some(SPOTLIGHT_TITLE),
         _ => None,
@@ -123,70 +109,6 @@ pub(crate) fn handle_window_event(window: &Window, event: &WindowEvent) {
         }
         _ => {}
     }
-}
-
-fn pomodoro_prompt_url() -> WebviewUrl {
-    if cfg!(debug_assertions) {
-        WebviewUrl::External(
-            "http://localhost:5173/?view=pomodoro-prompt"
-                .parse()
-                .expect("valid pomodoro prompt dev url"),
-        )
-    } else {
-        WebviewUrl::App("index.html".into())
-    }
-}
-
-fn position_pomodoro_prompt(window: &WebviewWindow) {
-    let Ok(Some(monitor)) = window.primary_monitor() else {
-        return;
-    };
-
-    let work_area = monitor.work_area();
-    let relative_x =
-        (work_area.size.width as i64 - POMODORO_PROMPT_WIDTH - POMODORO_PROMPT_MARGIN).max(0);
-    let relative_y =
-        (work_area.size.height as i64 - POMODORO_PROMPT_HEIGHT - POMODORO_PROMPT_MARGIN).max(0);
-    let x = clamp_i64_to_i32(work_area.position.x as i64 + relative_x);
-    let y = clamp_i64_to_i32(work_area.position.y as i64 + relative_y);
-    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
-}
-
-pub(crate) fn show_pomodoro_prompt(app: &AppHandle) {
-    let app_handle = app.clone();
-    let _ = app.run_on_main_thread(move || {
-        if let Some(window) = app_handle.get_webview_window(POMODORO_PROMPT_LABEL) {
-            position_pomodoro_prompt(&window);
-            let _ = window.show();
-            let _ = window.set_focus();
-            #[cfg(windows)]
-            force_foreground(&window);
-            return;
-        }
-
-        let builder =
-            WebviewWindowBuilder::new(&app_handle, POMODORO_PROMPT_LABEL, pomodoro_prompt_url())
-                .title(POMODORO_PROMPT_TITLE)
-                .inner_size(POMODORO_PROMPT_WIDTH as f64, POMODORO_PROMPT_HEIGHT as f64)
-                .decorations(false)
-                .always_on_top(true)
-                .resizable(false)
-                .skip_taskbar(true)
-                .focused(true)
-                .transparent(false)
-                .visible(false)
-                .initialization_script(POMODORO_PROMPT_VIEW_SCRIPT);
-
-        let Ok(window) = builder.build() else {
-            return;
-        };
-
-        position_pomodoro_prompt(&window);
-        let _ = window.show();
-        let _ = window.set_focus();
-        #[cfg(windows)]
-        force_foreground(&window);
-    });
 }
 
 fn quick_capture_url() -> WebviewUrl {

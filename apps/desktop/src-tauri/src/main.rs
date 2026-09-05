@@ -343,7 +343,6 @@ fn main() {
                 eprintln!("action-center combination recovery failed: {error}");
             }
             background::start_todo_scheduler(app.handle().clone());
-            background::start_pomodoro_scheduler(app.handle().clone());
             background::start_clipboard_monitor(app.handle().clone());
             tools::vault::start_auto_lock_monitor(app.handle().clone());
 

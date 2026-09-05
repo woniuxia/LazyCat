@@ -4,7 +4,6 @@ pub const EVENT_CLIPBOARD_CHANGED: &str = "clipboard-changed";
 pub const EVENT_TODO_REMINDER_FIRED: &str = "todo-reminder-fired";
 pub const EVENT_FOLLOW_UP_REVIEW_DUE: &str = "follow-up-review-due";
 pub const EVENT_GLOBAL_NOTIFICATION_PUSH: &str = "global-notification-push";
-pub const EVENT_POMODORO_STATE_CHANGED: &str = "pomodoro-state-changed";
 pub const EVENT_QUICK_CAPTURE_RESET: &str = "quick-capture-reset";
 pub const EVENT_SPOTLIGHT_RESET: &str = "spotlight-reset";
 pub const EVENT_WIDGET_COLOR_MODE: &str = "widget://color-mode";
@@ -29,7 +28,6 @@ pub const ALL: &[&str] = &[
     EVENT_TODO_REMINDER_FIRED,
     EVENT_FOLLOW_UP_REVIEW_DUE,
     EVENT_GLOBAL_NOTIFICATION_PUSH,
-    EVENT_POMODORO_STATE_CHANGED,
     EVENT_QUICK_CAPTURE_RESET,
     EVENT_SPOTLIGHT_RESET,
     EVENT_WIDGET_COLOR_MODE,

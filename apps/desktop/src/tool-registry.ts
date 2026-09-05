@@ -55,7 +55,6 @@ const toolRegistry: Record<string, Component> = {
   "browser-profiles": defineAsyncComponent(() => import("./components/BrowserProfilesPanel.vue")),
   todo: defineAsyncComponent(() => import("./components/todo/TaskListPanel.vue")),
   "follow-up": defineAsyncComponent(() => import("./components/follow-up/FollowUpToolPanel.vue")),
-  pomodoro: defineAsyncComponent(() => import("./components/PomodoroPanel.vue")),
   inbox: defineAsyncComponent(() => import("./components/InboxPanel.vue")),
   maven: defineAsyncComponent(() => import("./components/MavenPanel.vue")),
   hotkey: defineAsyncComponent(() => import("./components/HotkeyPanel.vue")),

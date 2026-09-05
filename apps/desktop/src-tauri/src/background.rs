@@ -4,10 +4,9 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::events::{
-    EVENT_CLIPBOARD_CHANGED, EVENT_FOLLOW_UP_REVIEW_DUE, EVENT_POMODORO_STATE_CHANGED,
-    EVENT_TODO_REMINDER_FIRED,
+    EVENT_CLIPBOARD_CHANGED, EVENT_FOLLOW_UP_REVIEW_DUE, EVENT_TODO_REMINDER_FIRED,
 };
-use crate::{global_notification, tools, window_manager};
+use crate::{global_notification, tools};
 
 static CLIPBOARD_MONITOR_RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -130,29 +129,6 @@ pub(crate) fn start_todo_scheduler(app: tauri::AppHandle) {
             }
             Ok(_) => {}
             Err(error) => eprintln!("follow-up scheduler tick failed: {error}"),
-        }
-
-        std::thread::sleep(Duration::from_secs(30));
-    });
-}
-
-fn emit_pomodoro_refresh_event(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.emit(EVENT_POMODORO_STATE_CHANGED, json!({ "refresh": true }));
-    }
-}
-
-pub(crate) fn start_pomodoro_scheduler(app: tauri::AppHandle) {
-    std::thread::spawn(move || loop {
-        match tools::pomodoro::scheduler_tick(chrono::Local::now()) {
-            Ok(Some(_prompt)) => {
-                window_manager::show_pomodoro_prompt(&app);
-                emit_pomodoro_refresh_event(&app);
-            }
-            Ok(None) => {}
-            Err(_) => {
-                // 番茄钟调度失败不影响主流程，等待下一轮重试
-            }
         }
 
         std::thread::sleep(Duration::from_secs(30));

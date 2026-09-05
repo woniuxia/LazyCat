@@ -12,8 +12,6 @@ export const APP_EVENTS = {
   FOLLOW_UP_REVIEW_DUE: "follow-up-review-due",
   /** Rust -> 全局通知弹窗：通知队列 payload GlobalNotification[] */
   GLOBAL_NOTIFICATION_PUSH: "global-notification-push",
-  /** Rust / 前端弹窗 -> 主窗口：番茄钟状态变化 payload { refresh: true } */
-  POMODORO_STATE_CHANGED: "pomodoro-state-changed",
   /** Rust -> 快速捕获窗口：重置输入 */
   QUICK_CAPTURE_RESET: "quick-capture-reset",
   /** Rust -> Spotlight 窗口：重置查询 */

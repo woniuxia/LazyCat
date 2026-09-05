@@ -46,7 +46,6 @@ const DOMAINS: &[&str] = &[
     "launcher",
     "todo",
     "usage",
-    "pomodoro",
     "maven",
     "inbox",
     "attachments",

@@ -128,8 +128,6 @@ declare module 'vue' {
     PasswordPanel: typeof import('./src/components/PasswordPanel.vue')['default']
     PasswordStrengthIndicator: typeof import('./src/components/PasswordStrengthIndicator.vue')['default']
     PdfPanel: typeof import('./src/components/PdfPanel.vue')['default']
-    PomodoroPanel: typeof import('./src/components/PomodoroPanel.vue')['default']
-    PomodoroPrompt: typeof import('./src/components/PomodoroPrompt.vue')['default']
     PortsPanel: typeof import('./src/components/PortsPanel.vue')['default']
     QuickCapture: typeof import('./src/components/QuickCapture.vue')['default']
     ReferenceCard: typeof import('./src/components/ReferenceCard.vue')['default']

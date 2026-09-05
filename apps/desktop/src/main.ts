@@ -14,8 +14,6 @@ const currentView = params.get("view") ?? window.__LAZYCAT_VIEW__;
 
 if (currentView === "global-notification") {
   import("./GlobalNotificationApp").then(({ default: mount }) => mount());
-} else if (currentView === "pomodoro-prompt") {
-  import("./PomodoroPromptApp").then(({ default: mount }) => mount());
 } else if (currentView === "quick-capture") {
   import("./QuickCaptureApp").then(({ default: mount }) => mount());
 } else if (currentView === "reference-card") {

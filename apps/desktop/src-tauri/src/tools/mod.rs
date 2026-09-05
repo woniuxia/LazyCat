@@ -28,7 +28,6 @@ pub mod mybatis;
 pub mod network;
 pub mod nginx;
 pub mod pdf;
-pub mod pomodoro;
 pub mod port;
 pub mod regex;
 pub mod release_package;
@@ -108,7 +107,6 @@ fn dispatch_tool(domain: &str, action: &str, payload: &Value) -> Result<Value, S
         "launcher" => launcher::execute(action, payload),
         "todo" => todo::execute(action, payload),
         "usage" => usage::execute(action, payload),
-        "pomodoro" => pomodoro::execute(action, payload),
         "maven" => maven::execute(action, payload),
         "inbox" => inbox::execute(action, payload),
         "attachments" => attachments::execute(action, payload),
@@ -160,7 +158,6 @@ pub fn supported_actions(domain: &str) -> Option<&'static [&'static str]> {
         "launcher" => Some(launcher::supported_actions()),
         "todo" => Some(todo::supported_actions()),
         "usage" => Some(usage::supported_actions()),
-        "pomodoro" => Some(pomodoro::supported_actions()),
         "maven" => Some(maven::supported_actions()),
         "inbox" => Some(inbox::supported_actions()),
         "attachments" => Some(attachments::supported_actions()),
