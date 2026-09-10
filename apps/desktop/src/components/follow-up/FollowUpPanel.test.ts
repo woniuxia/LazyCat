@@ -139,13 +139,51 @@ async function clickLifecycleAction(root: HTMLElement, label: string) {
 async function submitLifecycleDialog(root: ParentNode, triggerText: string, content: string) {
   buttonByText(root, triggerText)?.click();
   await nextTick();
-  const dialog = document.body.querySelector<HTMLElement>(".el-dialog");
+  const dialog = lifecycleDialog();
   const textarea = dialog?.querySelector<HTMLTextAreaElement>("textarea");
   if (!dialog || !textarea) throw new Error("lifecycle dialog did not open");
   textarea.value = content;
   textarea.dispatchEvent(new Event("input", { bubbles: true }));
   buttonByText(dialog, "确认")?.click();
   await nextTick();
+}
+
+/** 清空控件只在输入框聚焦或悬停时渲染，测试先用 hover 触发再点击。 */
+async function clickClearIcon(dialog: HTMLElement) {
+  const container = dialog.querySelector<HTMLElement>(".el-textarea");
+  container?.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+  await nextTick();
+  const icon = container?.querySelector<HTMLElement>(".el-textarea__clear");
+  if (!icon) throw new Error("clear control did not render");
+  icon.click();
+  await nextTick();
+}
+
+/** 关闭后的弹窗仍留在 DOM 中，所以生命周期弹窗按自己的类名定位，不靠 `.el-dialog` 顺序。 */
+function lifecycleDialog() {
+  return document.body.querySelector<HTMLElement>(".follow-up-lifecycle-dialog");
+}
+
+async function openItemDetail(root: HTMLElement, title: string) {
+  cardIncluding(root, title)?.click();
+  await nextTick();
+}
+
+async function backToList(root: HTMLElement) {
+  root
+    .querySelector<HTMLButtonElement>('.task-workspace-detail-backbar button[title="返回列表"]')
+    ?.click();
+  await nextTick();
+}
+
+/** 必填校验文案走 100ms 防抖状态，等一次定时器后才渲染成可见的表单错误。 */
+async function expectContentRequiredError(dialog: HTMLElement) {
+  const formItem = dialog.querySelector<HTMLElement>(".follow-up-lifecycle-content-form-item");
+  if (!formItem) throw new Error("lifecycle content form item did not render");
+  await vi.waitFor(() => {
+    expect(formItem.classList.contains("is-error")).toBe(true);
+    expect(formItem.querySelector(".el-form-item__error")?.textContent).toBe("请输入内容");
+  });
 }
 
 async function clickDetailDropdownItem(root: HTMLElement, trigger: string, label: string) {
@@ -455,7 +493,7 @@ describe("FollowUpPanel", () => {
     await nextTick();
     buttonByText(root, "记录进展")?.click();
     await nextTick();
-    let dialog = document.body.querySelector<HTMLElement>(".el-dialog");
+    let dialog: HTMLElement | null = document.body.querySelector<HTMLElement>(".el-dialog");
     buttonByText(dialog ?? document.body, "等待对方反馈")?.click();
     await nextTick();
     expect(dialog?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("等待对方反馈");
@@ -463,9 +501,10 @@ describe("FollowUpPanel", () => {
     await nextTick();
     buttonByText(root, "继续关注")?.click();
     await nextTick();
-    dialog = document.body.querySelector<HTMLElement>(".el-dialog");
+    dialog = lifecycleDialog();
     const textarea = dialog?.querySelector<HTMLTextAreaElement>("textarea");
     if (!textarea) throw new Error("lifecycle input did not render");
+    expect(textarea.value).toBe("正在处理中");
     textarea.value = "已有内容";
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
     buttonByText(dialog ?? document.body, "等待对方反馈")?.click();
@@ -568,15 +607,89 @@ describe("FollowUpPanel", () => {
     app.unmount();
   });
 
-  it("does not offer result quick inputs when stopping attention", async () => {
+  /**
+   * 这条曾被反向断言（“结束关注时不提供结果类快速输入”），理由是模板池里面向外部结果的措辞
+   * （已完成、已取消）出现在“结束原因”下方会造成语义混淆。该理由已作废：领域侧 结束关注 只写
+   * 关注状态、外部结果保持未知（ADR 0009），所以自由文本的结束原因不可能写成外部结果，
+   * 而禁用模板池只是让用户每次手打同一句。不要再把它改回“不显示快速输入”。
+   */
+  it("offers quick inputs in the stop dialog and pre-fills the stop reason", async () => {
     const { app, root } = await mountPanel();
-    root.querySelector<HTMLButtonElement>(".follow-up-card")?.click();
-    await nextTick();
+    await openItemDetail(root, "现在复查");
     buttonByText(root, "结束关注")?.click();
     await nextTick();
-    const dialog = document.body.querySelector<HTMLElement>(".el-dialog");
+    const dialog = lifecycleDialog();
     expect(dialog?.textContent).toContain("结束原因");
+    expect(dialog?.querySelector(".quick-inputs")).not.toBeNull();
+    expect(dialog?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("已取消");
+    app.unmount();
+  });
+
+  it("pre-fills each lifecycle action with its own default content", async () => {
+    const { app, root } = await mountPanel();
+    await openItemDetail(root, "现在复查");
+    for (const [action, defaultContent] of [
+      ["继续关注", "正在处理中"],
+      ["确认完成", "已完成"],
+      ["结束关注", "已取消"],
+    ]) {
+      buttonByText(root, action)?.click();
+      await nextTick();
+      const dialog = lifecycleDialog();
+      expect(dialog?.querySelector(".el-dialog__title")?.textContent).toBe(action);
+      expect(dialog?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(defaultContent);
+      buttonByText(dialog ?? document.body, "取消")?.click();
+      await nextTick();
+    }
+    app.unmount();
+  });
+
+  it("keeps reopen free of quick inputs and pre-filled content", async () => {
+    const { app, root } = await mountPanel();
+    await openItemDetail(root, "已结束事项");
+    buttonByText(root, "重新关注")?.click();
+    await nextTick();
+    const dialog = lifecycleDialog();
+    expect(dialog?.textContent).toContain("新的复查时间");
     expect(dialog?.querySelector(".quick-inputs")).toBeNull();
+    expect(dialog?.querySelector<HTMLTextAreaElement>("textarea")).toBeNull();
+    buttonByText(dialog ?? document.body, "取消")?.click();
+    await nextTick();
+    await backToList(root);
+    app.unmount();
+  });
+
+  it("clears the progress and lifecycle inputs without restoring a default", async () => {
+    const { app, root } = await mountPanel();
+    await openItemDetail(root, "现在复查");
+    buttonByText(root, "记录进展")?.click();
+    await nextTick();
+    const progressDialog = document.body.querySelector<HTMLElement>(".el-dialog");
+    if (!progressDialog) throw new Error("progress dialog did not open");
+    const progressTextarea = progressDialog.querySelector<HTMLTextAreaElement>("textarea");
+    if (!progressTextarea) throw new Error("progress input did not render");
+    progressTextarea.value = "等待对方反馈";
+    progressTextarea.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+    await clickClearIcon(progressDialog);
+    expect(progressTextarea.value).toBe("");
+    buttonByText(progressDialog, "取消")?.click();
+    await nextTick();
+
+    buttonByText(root, "继续关注")?.click();
+    await nextTick();
+    const dialog = lifecycleDialog();
+    if (!dialog) throw new Error("lifecycle dialog did not open");
+    const lifecycleTextarea = dialog.querySelector<HTMLTextAreaElement>("textarea");
+    if (!lifecycleTextarea) throw new Error("lifecycle input did not render");
+    expect(lifecycleTextarea.value).toBe("正在处理中");
+    await clickClearIcon(dialog);
+    expect(lifecycleTextarea.value).toBe("");
+
+    buttonByText(dialog, "确认")?.click();
+    await nextTick();
+    await expectContentRequiredError(dialog);
+    expect(bridge.invoke).not.toHaveBeenCalledWith("tool:follow-up:continue", expect.anything());
     app.unmount();
   });
 
@@ -586,7 +699,7 @@ describe("FollowUpPanel", () => {
     await nextTick();
     buttonByText(root, "继续关注")?.click();
     await nextTick();
-    const dialog = document.body.querySelector<HTMLElement>(".el-dialog");
+    const dialog = lifecycleDialog();
     const textarea = dialog?.querySelector<HTMLTextAreaElement>("textarea");
     if (!dialog || !textarea) throw new Error("lifecycle dialog did not open");
     textarea.value = "继续等待验收";
@@ -638,9 +751,10 @@ describe("FollowUpPanel", () => {
     await switchToDueGroup(root);
     await selectDueItem(root);
     await clickLifecycleAction(root, "确认完成");
-    const dialog = document.body.querySelector<HTMLElement>(".el-dialog");
+    const dialog = lifecycleDialog();
     const textarea = dialog?.querySelector<HTMLTextAreaElement>("textarea");
     if (!dialog || !textarea) throw new Error("result dialog did not open");
+    expect(textarea.value).toBe("已完成");
     textarea.value = "验收通过";
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
     buttonByText(dialog, "确认")?.click();

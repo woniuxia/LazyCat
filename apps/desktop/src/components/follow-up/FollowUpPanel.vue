@@ -438,7 +438,7 @@
     >
       <el-form label-position="top">
         <el-form-item label="进展" required>
-          <el-input v-model="progressDraft" type="textarea" :rows="4" />
+          <el-input v-model="progressDraft" type="textarea" :rows="4" clearable />
         </el-form-item>
         <FollowUpQuickInputs
           :items="sortedQuickInputs"
@@ -454,14 +454,20 @@
       </template>
     </el-dialog>
 
-    <el-dialog v-model="lifecycleVisible" :title="lifecycleTitle" width="500px">
+    <el-dialog
+      v-model="lifecycleVisible"
+      :title="lifecycleTitle"
+      width="500px"
+      class="follow-up-lifecycle-dialog"
+    >
       <el-form label-position="top">
         <el-form-item
           v-if="lifecycleMode !== 'reopen'"
+          class="follow-up-lifecycle-content-form-item"
           :label="lifecycleMode === 'stop' ? '结束原因' : '进展或结果'"
           required
           :error="lifecycleErrors.content"
-          ><el-input v-model="lifecycleContent" type="textarea" :rows="4"
+          ><el-input v-model="lifecycleContent" type="textarea" :rows="4" clearable
         /></el-form-item>
         <FollowUpQuickInputs
           v-if="lifecycleSupportsQuickInput"
@@ -661,6 +667,16 @@ const editingEnded = computed(() =>
   Boolean(draft.id && selected.value?.attentionStatus === "ended"),
 );
 type LifecycleMode = "continue" | "completed" | "stop" | "reopen";
+/**
+ * 三个内容型生命周期动作各自的固定默认内容：打开弹窗时直接写入输入框，用户可改、可清空。
+ * 它刻意与「快速输入模板」池解耦：模板池怎么增删、怎么按使用频率重排都不会改变这里的预填，
+ * 同一动作每次打开看到的初始内容因此完全可预期（重新关注不写内容，故没有默认文案）。
+ */
+const LIFECYCLE_DEFAULT_CONTENT: Record<"continue" | "completed" | "stop", string> = {
+  continue: "正在处理中",
+  completed: "已完成",
+  stop: "已取消",
+};
 const lifecycleMode = ref<LifecycleMode>("continue"),
   lifecycleContent = ref(""),
   lifecycleReviewAt = ref("");
@@ -713,7 +729,7 @@ const lifecycleReviewTime = computed({
   },
 });
 const lifecycleSupportsQuickInput = computed(() =>
-  ["continue", "completed"].includes(lifecycleMode.value),
+  ["continue", "completed", "stop"].includes(lifecycleMode.value),
 );
 const lifecycleNeedsReview = computed(
   () => lifecycleMode.value === "continue" || lifecycleMode.value === "reopen",
@@ -850,7 +866,7 @@ async function quickAddPerson() {
 }
 function openLifecycle(mode: LifecycleMode) {
   lifecycleMode.value = mode;
-  lifecycleContent.value = "";
+  lifecycleContent.value = mode === "reopen" ? "" : LIFECYCLE_DEFAULT_CONTENT[mode];
   lifecycleReviewAt.value = quickReviewAt(1);
   lifecycleErrors.content = "";
   lifecycleErrors.reviewAt = "";
