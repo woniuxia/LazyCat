@@ -438,7 +438,13 @@
     >
       <el-form label-position="top">
         <el-form-item label="进展" required>
-          <el-input v-model="progressDraft" type="textarea" :rows="4" clearable />
+          <!-- 记录进展可一键清空重写；编辑既有记录应保持聚焦，不给清空入口。 -->
+          <el-input
+            v-model="progressDraft"
+            type="textarea"
+            :rows="4"
+            :clearable="!progressEditingId"
+          />
         </el-form-item>
         <FollowUpQuickInputs
           :items="sortedQuickInputs"
@@ -454,6 +460,11 @@
       </template>
     </el-dialog>
 
+    <!--
+      两个类名不是样式钩子，而是测试定位用的：进展弹窗与生命周期弹窗关闭后都留在 DOM 中
+      （只有编辑弹窗带 destroy-on-close），`.el-dialog` 的顺序会随打开历史变化，
+      所以断言生命周期弹窗及其内容表单项时按各自的类名取。
+    -->
     <el-dialog
       v-model="lifecycleVisible"
       :title="lifecycleTitle"

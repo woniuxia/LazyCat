@@ -125,8 +125,7 @@ async function switchToDueGroup(root: HTMLElement) {
 }
 
 async function selectDueItem(root: HTMLElement) {
-  cardIncluding(root, "现在复查")?.click();
-  await nextTick();
+  await openItemDetail(root, "现在复查");
 }
 
 async function clickLifecycleAction(root: HTMLElement, label: string) {
@@ -148,7 +147,15 @@ async function submitLifecycleDialog(root: ParentNode, triggerText: string, cont
   await nextTick();
 }
 
-/** 清空控件只在输入框聚焦或悬停时渲染，测试先用 hover 触发再点击。 */
+/** 清空控件只在输入框聚焦或悬停时渲染；返回元素存在性，用于断言「没有清空入口」。 */
+async function revealClearIcon(dialog: HTMLElement) {
+  const container = dialog.querySelector<HTMLElement>(".el-textarea");
+  if (!container) throw new Error("textarea container did not render");
+  container.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+  await nextTick();
+  return Boolean(container.querySelector(".el-textarea__clear"));
+}
+
 async function clickClearIcon(dialog: HTMLElement) {
   const container = dialog.querySelector<HTMLElement>(".el-textarea");
   container?.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
@@ -505,11 +512,13 @@ describe("FollowUpPanel", () => {
     const textarea = dialog?.querySelector<HTMLTextAreaElement>("textarea");
     if (!textarea) throw new Error("lifecycle input did not render");
     expect(textarea.value).toBe("正在处理中");
-    textarea.value = "已有内容";
-    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    // 模板换行追加在预填内容之后，而不是覆盖它；同一句再点一次不做隐式去重。
     buttonByText(dialog ?? document.body, "等待对方反馈")?.click();
     await nextTick();
-    expect(textarea.value).toBe("已有内容\n等待对方反馈");
+    expect(textarea.value).toBe("正在处理中\n等待对方反馈");
+    buttonByText(dialog ?? document.body, "等待对方反馈")?.click();
+    await nextTick();
+    expect(textarea.value).toBe("正在处理中\n等待对方反馈\n等待对方反馈");
     expect(bridge.invoke).toHaveBeenCalledWith(
       "tool:settings:set",
       expect.objectContaining({ key: "follow-up.quick-inputs" }),
@@ -690,6 +699,57 @@ describe("FollowUpPanel", () => {
     await nextTick();
     await expectContentRequiredError(dialog);
     expect(bridge.invoke).not.toHaveBeenCalledWith("tool:follow-up:continue", expect.anything());
+    app.unmount();
+  });
+
+  /** 编辑既有进展记录应保持聚焦，不给清空入口；只有「记录进展」才有清空控件。 */
+  it("keeps the edit-progress dialog free of a clear control", async () => {
+    const withProgress = {
+      ...followUp(1, "现在复查", "2026-08-18T09:00:00+08:00"),
+      progress: [
+        {
+          id: 10,
+          kind: "progress" as const,
+          content: "等待最终确认",
+          occurredAt: "2026-08-18T07:00:00Z",
+          updatedAt: "2026-08-18T07:00:00Z",
+        },
+      ],
+    };
+    bridge.invoke.mockImplementation((channel: string) => {
+      if (channel === "tool:todo:assignee-list")
+        return Promise.resolve({ items: [{ id: 1, name: "张三", createdAt: "", updatedAt: "" }] });
+      if (channel === "tool:follow-up:item-list") return Promise.resolve([withProgress]);
+      return Promise.resolve({ ok: true });
+    });
+    const { app, root } = await mountPanel();
+    await openItemDetail(root, "现在复查");
+    const editTrigger = root.querySelector<HTMLButtonElement>('button[title="编辑进展"]');
+    if (!editTrigger) throw new Error("progress entry actions did not render");
+    editTrigger.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await vi.waitFor(() =>
+      expect(
+        Array.from(document.body.querySelectorAll<HTMLElement>(".el-dropdown-menu__item")).some(
+          (entry) => entry.textContent?.trim() === "编辑",
+        ),
+      ).toBe(true),
+    );
+    // 详情区同时挂着「更多操作」下拉，两处都有「编辑」，取最后一个即进展条目的动作。
+    const editEntry = Array.from(
+      document.body.querySelectorAll<HTMLElement>(".el-dropdown-menu__item"),
+    )
+      .filter((entry) => entry.textContent?.trim() === "编辑")
+      .at(-1);
+    if (!editEntry) throw new Error("progress edit action did not render");
+    editEntry.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await nextTick();
+
+    const dialog = document.body.querySelector<HTMLElement>(".el-dialog");
+    if (dialog?.querySelector(".el-dialog__title")?.textContent !== "编辑进展") {
+      throw new Error("progress edit dialog did not open");
+    }
+    expect(dialog.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("等待最终确认");
+    expect(await revealClearIcon(dialog)).toBe(false);
     app.unmount();
   });
 
