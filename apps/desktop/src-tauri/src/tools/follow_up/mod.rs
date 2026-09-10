@@ -13,7 +13,6 @@ const ACTIONS: &[&str] = &[
     "progress_add",
     "continue_following",
     "confirm_completed",
-    "confirm_canceled",
     "stop_following",
     "reopen",
     "progress_update",
@@ -80,7 +79,6 @@ fn execute_with_conn(
         "progress_add" => progress_add(conn, payload),
         "continue_following" => transition(conn, payload, "continued"),
         "confirm_completed" => transition(conn, payload, "completed"),
-        "confirm_canceled" => transition(conn, payload, "canceled"),
         "stop_following" => transition(conn, payload, "stopped_following"),
         "reopen" => transition(conn, payload, "reopened"),
         "progress_update" => progress_update(conn, payload),
@@ -142,7 +140,24 @@ pub(crate) fn ensure_schema(conn: &Connection) -> Result<(), String> {
         CREATE INDEX IF NOT EXISTS idx_follow_up_links_item ON follow_up_links(item_id, sort_order, id);
         "#,
     )
-    .map_err(|error| format!("ensure follow-up schema failed: {error}"))
+    .map_err(|error| format!("ensure follow-up schema failed: {error}"))?;
+    migrate_canceled_results_to_stopped_following(conn)
+}
+
+/// 历史迁移：移除「确认取消」后，仍带 canceled 结果的事项收敛为「结束关注」。
+/// 只改事项结果，不改写受保护的 canceled 时间线记录；谓词守卫 + 单语句事务，
+/// 迁移后不再有行命中，可安全随每次 ensure_schema 重复执行。
+fn migrate_canceled_results_to_stopped_following(conn: &Connection) -> Result<(), String> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|error| format!("begin canceled result migration failed: {error}"))?;
+    tx.execute(
+        "UPDATE follow_up_items SET external_result='unknown',ending_mode='stopped_following' WHERE external_result='canceled'",
+        [],
+    )
+    .map_err(|error| format!("migrate legacy canceled follow-up results failed: {error}"))?;
+    tx.commit()
+        .map_err(|error| format!("commit canceled result migration failed: {error}"))
 }
 
 fn item_create(conn: &mut Connection, payload: &Value) -> Result<Value, String> {
@@ -236,7 +251,6 @@ fn transition(conn: &mut Connection, payload: &Value, kind: &str) -> Result<Valu
     let changed = match kind {
         "continued" => tx.execute("UPDATE follow_up_items SET review_at=?1,snooze_until=NULL,last_notified_review_at=NULL,updated_at=?2 WHERE id=?3 AND attention_status='active'", params![review_at,now,item_id]),
         "completed" => tx.execute("UPDATE follow_up_items SET attention_status='ended',external_result='completed',ending_mode='result_confirmed',review_at=NULL,snooze_until=NULL,last_notified_review_at=NULL,ended_at=?1,updated_at=?1 WHERE id=?2 AND attention_status='active'", params![now,item_id]),
-        "canceled" => tx.execute("UPDATE follow_up_items SET attention_status='ended',external_result='canceled',ending_mode='result_confirmed',review_at=NULL,snooze_until=NULL,last_notified_review_at=NULL,ended_at=?1,updated_at=?1 WHERE id=?2 AND attention_status='active'", params![now,item_id]),
         "stopped_following" => tx.execute("UPDATE follow_up_items SET attention_status='ended',external_result='unknown',ending_mode='stopped_following',review_at=NULL,snooze_until=NULL,last_notified_review_at=NULL,ended_at=?1,updated_at=?1 WHERE id=?2 AND attention_status='active'", params![now,item_id]),
         "reopened" => tx.execute("UPDATE follow_up_items SET attention_status='active',external_result='unknown',ending_mode=NULL,review_at=?1,snooze_until=NULL,last_notified_review_at=NULL,ended_at=NULL,updated_at=?2 WHERE id=?3 AND attention_status='ended'", params![review_at,now,item_id]),
         _ => unreachable!(),
@@ -885,8 +899,8 @@ mod tests {
         .unwrap();
         let ended = execute_with_conn(
             &mut conn,
-            "confirm_canceled",
-            &json!({"id":id,"content":"需求取消"}),
+            "confirm_completed",
+            &json!({"id":id,"content":"验收通过"}),
         )
         .unwrap();
         let transition_id = ended["progress"][0]["id"].as_i64().unwrap();
@@ -901,5 +915,79 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM follow_up_progress", [], |r| r.get(0))
             .unwrap();
         assert_eq!(children, 0);
+    }
+
+    #[test]
+    fn migrates_legacy_canceled_result_to_stopped_following_once() {
+        let mut conn = test_conn();
+        let active = create(&mut conn, "2026-08-18T10:00:00+08:00");
+        let active_id = active["id"].as_i64().unwrap();
+        conn.execute(
+            "INSERT INTO follow_up_items(title,description,expected_outcome,priority,attention_status,external_result,ending_mode,person_id,person_name_snapshot,review_at,expected_completion_at,snooze_until,last_notified_review_at,ended_at,created_at,updated_at) VALUES('历史事项','','','P2','ended','canceled','result_confirmed',1,'张三',NULL,NULL,NULL,NULL,'2026-08-01T00:00:00+00:00','2026-07-01T00:00:00+00:00','2026-08-01T00:00:00+00:00')",
+            [],
+        )
+        .unwrap();
+        let legacy_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO follow_up_progress(item_id,kind,content,occurred_at,updated_at) VALUES(?1,'canceled','需求取消','2026-08-01T00:00:00+00:00','2026-08-01T00:00:00+00:00')",
+            [legacy_id],
+        )
+        .unwrap();
+
+        ensure_schema(&conn).unwrap();
+
+        let migrated: (String, String, String, String) = conn
+            .query_row(
+                "SELECT attention_status,external_result,ending_mode,ended_at FROM follow_up_items WHERE id=?1",
+                [legacy_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (
+                migrated.0.as_str(),
+                migrated.1.as_str(),
+                migrated.2.as_str(),
+                migrated.3.as_str()
+            ),
+            (
+                "ended",
+                "unknown",
+                "stopped_following",
+                "2026-08-01T00:00:00+00:00"
+            )
+        );
+        let history: (String, String) = conn
+            .query_row(
+                "SELECT kind,content FROM follow_up_progress WHERE item_id=?1",
+                [legacy_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(history, ("canceled".into(), "需求取消".into()));
+
+        let untouched = execute_with_conn(&mut conn, "item_get", &json!({"id":active_id})).unwrap();
+        assert_eq!(untouched["attentionStatus"], "active");
+        assert_eq!(untouched["externalResult"], "unknown");
+        assert_eq!(untouched["endingMode"], Value::Null);
+
+        ensure_schema(&conn).unwrap();
+
+        let repeated: (String, String) = conn
+            .query_row(
+                "SELECT external_result,ending_mode FROM follow_up_items WHERE id=?1",
+                [legacy_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(repeated, ("unknown".into(), "stopped_following".into()));
+        let history_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM follow_up_progress WHERE item_id=?1",
+                [legacy_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(history_rows, 1);
     }
 }

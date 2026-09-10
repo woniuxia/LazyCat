@@ -443,7 +443,6 @@ const CHANNEL_MAP: Record<string, { domain: string; action: string }> = {
   "tool:follow-up:progress-add": { domain: "follow_up", action: "progress_add" },
   "tool:follow-up:continue": { domain: "follow_up", action: "continue_following" },
   "tool:follow-up:confirm-completed": { domain: "follow_up", action: "confirm_completed" },
-  "tool:follow-up:confirm-canceled": { domain: "follow_up", action: "confirm_canceled" },
   "tool:follow-up:stop": { domain: "follow_up", action: "stop_following" },
   "tool:follow-up:reopen": { domain: "follow_up", action: "reopen" },
   "tool:follow-up:progress-update": { domain: "follow_up", action: "progress_update" },

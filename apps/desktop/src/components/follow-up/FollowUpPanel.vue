@@ -287,17 +287,7 @@
           <footer class="lifecycle-actions">
             <template v-if="selected.attentionStatus === 'active'">
               <el-button type="primary" @click="openLifecycle('continue')">继续关注</el-button>
-              <el-dropdown trigger="click">
-                <el-button type="success">确认结果 <ArrowDown /></el-button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item @click="openLifecycle('completed')"
-                      >确认完成</el-dropdown-item
-                    >
-                    <el-dropdown-item @click="openLifecycle('canceled')">确认取消</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
+              <el-button type="success" @click="openLifecycle('completed')">确认完成</el-button>
               <el-button type="warning" plain @click="openLifecycle('stop')">结束关注</el-button>
             </template>
             <el-button v-else type="primary" @click="openLifecycle('reopen')">重新关注</el-button>
@@ -534,7 +524,6 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { ElMessage, ElMessageBox } from "element-plus";
 import zhCn from "element-plus/es/locale/lang/zh-cn";
 import {
-  ArrowDown,
   Calendar,
   Delete,
   Link,
@@ -671,7 +660,7 @@ const emptyDescription = computed(() =>
 const editingEnded = computed(() =>
   Boolean(draft.id && selected.value?.attentionStatus === "ended"),
 );
-type LifecycleMode = "continue" | "completed" | "canceled" | "stop" | "reopen";
+type LifecycleMode = "continue" | "completed" | "stop" | "reopen";
 const lifecycleMode = ref<LifecycleMode>("continue"),
   lifecycleContent = ref(""),
   lifecycleReviewAt = ref("");
@@ -724,7 +713,7 @@ const lifecycleReviewTime = computed({
   },
 });
 const lifecycleSupportsQuickInput = computed(() =>
-  ["continue", "completed", "canceled"].includes(lifecycleMode.value),
+  ["continue", "completed"].includes(lifecycleMode.value),
 );
 const lifecycleNeedsReview = computed(
   () => lifecycleMode.value === "continue" || lifecycleMode.value === "reopen",
@@ -734,7 +723,6 @@ const lifecycleTitle = computed(
     ({
       continue: "继续关注",
       completed: "确认完成",
-      canceled: "确认取消",
       stop: "结束关注",
       reopen: "重新关注",
     })[lifecycleMode.value],
@@ -878,7 +866,6 @@ async function submitLifecycle() {
   const channels = {
     continue: "tool:follow-up:continue",
     completed: "tool:follow-up:confirm-completed",
-    canceled: "tool:follow-up:confirm-canceled",
     stop: "tool:follow-up:stop",
     reopen: "tool:follow-up:reopen",
   } as const;
@@ -1580,14 +1567,6 @@ defineExpose({ focus, loadItems });
   gap: 7px;
   padding: 12px 16px;
   border-top: 1px solid var(--lc-border);
-}
-.lifecycle-actions .el-dropdown {
-  display: inline-flex;
-}
-.lifecycle-actions .el-button svg {
-  width: 13px;
-  height: 13px;
-  margin-left: 4px;
 }
 /* ---------- 新增/编辑弹窗：Teleport 到 body，外壳样式需 :global ---------- */
 :global(.follow-up-edit-dialog) {

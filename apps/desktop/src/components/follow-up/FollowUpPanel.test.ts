@@ -129,6 +129,13 @@ async function selectDueItem(root: HTMLElement) {
   await nextTick();
 }
 
+async function clickLifecycleAction(root: HTMLElement, label: string) {
+  const actions = root.querySelector<HTMLElement>(".lifecycle-actions");
+  if (!actions) throw new Error("lifecycle actions did not render");
+  buttonIncluding(actions, label)?.click();
+  await nextTick();
+}
+
 async function submitLifecycleDialog(root: ParentNode, triggerText: string, content: string) {
   buttonByText(root, triggerText)?.click();
   await nextTick();
@@ -264,7 +271,10 @@ describe("FollowUpPanel", () => {
     expect(root.querySelector(".follow-up-detail-pane")?.textContent).toContain("关注状态");
     expect(root.querySelector(".follow-up-detail-pane")?.textContent).toContain("外部结果");
     expect(root.querySelector(".follow-up-detail-pane")?.textContent).toContain("继续关注");
-    expect(root.querySelector(".follow-up-detail-pane")?.textContent).toContain("确认结果");
+    const lifecycleActions = root.querySelector(".lifecycle-actions");
+    expect(lifecycleActions?.textContent).toContain("确认完成");
+    expect(lifecycleActions?.textContent).not.toContain("确认结果");
+    expect(lifecycleActions?.querySelector(".el-dropdown")).toBeNull();
     expect(root.querySelector(".follow-up-detail-pane")?.textContent).toContain("记录第一条进展");
     const backButton = root.querySelector<HTMLButtonElement>(
       '.task-workspace-detail-backbar button[title="返回列表"]',
@@ -627,7 +637,7 @@ describe("FollowUpPanel", () => {
     const { app, root } = await mountPanel();
     await switchToDueGroup(root);
     await selectDueItem(root);
-    await clickDetailDropdownItem(root, "确认结果", "确认完成");
+    await clickLifecycleAction(root, "确认完成");
     const dialog = document.body.querySelector<HTMLElement>(".el-dialog");
     const textarea = dialog?.querySelector<HTMLTextAreaElement>("textarea");
     if (!dialog || !textarea) throw new Error("result dialog did not open");
