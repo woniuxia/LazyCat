@@ -176,6 +176,12 @@ async function openItemDetail(root: HTMLElement, title: string) {
   await nextTick();
 }
 
+/** 已结束的事项不在默认的「关注中」分组里，查看它们前先切到「已结束」。 */
+async function openEndedSection(root: HTMLElement) {
+  sectionButton(root, "已结束")?.click();
+  await nextTick();
+}
+
 async function backToList(root: HTMLElement) {
   root
     .querySelector<HTMLButtonElement>('.task-workspace-detail-backbar button[title="返回列表"]')
@@ -234,16 +240,21 @@ describe("FollowUpPanel", () => {
     app.unmount();
   });
 
-  it("defaults to all items and switches to a review group", async () => {
+  it("defaults to ongoing items only and switches to a review group", async () => {
     const { app, root } = await mountPanel();
     const sectionCards = Array.from(root.querySelectorAll<HTMLButtonElement>(".section-card"));
-    expect(sectionCards[0]?.textContent).toContain("全部");
-    expect(sectionCards[0]?.textContent).toContain("4");
+    expect(sectionCards[0]?.textContent).toContain("关注中");
+    expect(sectionCards[0]?.textContent).toContain("3");
     expect(sectionCards[0]?.classList.contains("active")).toBe(true);
     expect(root.textContent).toContain("待复查");
     expect(root.textContent).toContain("现在复查");
     expect(root.textContent).toContain("以后事项");
-    expect(root.textContent).toContain("已结束事项");
+    // 关注中只收未结束事项：已结束的事项不混进默认视图，只出现在「已结束」分组。
+    expect(root.querySelector(".follow-up-scroll")?.textContent).not.toContain("已结束事项");
+    await openEndedSection(root);
+    expect(root.querySelector(".follow-up-scroll")?.textContent).toContain("已结束事项");
+    sectionButton(root, "关注中")?.click();
+    await nextTick();
     expect(root.textContent).toContain("等待最终确认");
     expect(root.textContent).toContain("已超期");
     const firstCard = root.querySelector(".follow-up-card");
@@ -264,7 +275,7 @@ describe("FollowUpPanel", () => {
     app.unmount();
   });
 
-  it("shows only active overdue items in the overdue view and toggles back to all", async () => {
+  it("shows only active overdue items in the overdue view and toggles back to ongoing", async () => {
     const endedOverdue = {
       ...followUp(5, "已结束逾期", null, "2026-08-17T10:00:00+08:00"),
       expectedCompletionAt: "2026-08-10T09:00:00+08:00",
@@ -333,6 +344,7 @@ describe("FollowUpPanel", () => {
 
   it("keeps ended attention separate from an unknown external result", async () => {
     const { app, root } = await mountPanel();
+    await openEndedSection(root);
     const endedCard = Array.from(root.querySelectorAll<HTMLButtonElement>(".follow-up-card")).find(
       (card) => card.textContent?.includes("已结束事项"),
     );
@@ -655,6 +667,7 @@ describe("FollowUpPanel", () => {
 
   it("keeps reopen free of quick inputs and pre-filled content", async () => {
     const { app, root } = await mountPanel();
+    await openEndedSection(root);
     await openItemDetail(root, "已结束事项");
     buttonByText(root, "重新关注")?.click();
     await nextTick();
@@ -846,7 +859,7 @@ describe("FollowUpPanel", () => {
       expect(root.querySelector(".follow-up-card.processed")).not.toBeNull(),
     );
 
-    sectionButton(root, "全部")?.click();
+    sectionButton(root, "关注中")?.click();
     await nextTick();
     await switchToDueGroup(root);
 

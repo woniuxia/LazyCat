@@ -42,14 +42,6 @@
               :value="priority"
             />
           </el-select>
-          <el-select
-            v-model="filters.attentionStatus"
-            clearable
-            placeholder="全部关注状态"
-            size="small"
-          >
-            <el-option label="关注中" value="active" /><el-option label="已结束" value="ended" />
-          </el-select>
         </div>
       </template>
 
@@ -589,7 +581,7 @@ const emit = defineEmits<{
   createTodo: [item: FollowUpItem];
   dueCountChange: [count: number];
 }>();
-type FollowUpSectionKey = "all" | FollowUpGroup | "overdue";
+type FollowUpSectionKey = "active" | FollowUpGroup | "overdue";
 let reminderUnlisten: UnlistenFn | null = null;
 let loadSequence = 0;
 let quickInputMutationQueue = Promise.resolve();
@@ -598,7 +590,7 @@ const loading = ref(true),
   items = ref<FollowUpItem[]>([]),
   assignees = ref<TodoAssignee[]>([]),
   selectedId = ref<number | null>(null),
-  activeGroup = ref<FollowUpSectionKey>("all"),
+  activeGroup = ref<FollowUpSectionKey>("active"),
   processedMarks = ref(new Map<number, FollowUpProcessedMark>()),
   editVisible = ref(false),
   progressVisible = ref(false),
@@ -607,7 +599,6 @@ const filters = reactive<FollowUpFilters>({
   keyword: "",
   personId: null,
   priority: null,
-  attentionStatus: null,
 });
 const draft = reactive<FollowUpDraft>(emptyFollowUpDraft());
 const formErrors = reactive({ title: "", personId: "", reviewAt: "" });
@@ -619,7 +610,7 @@ const shortcuts = [
   { label: "1 周后", days: 7 },
 ];
 const sections: ReadonlyArray<{ key: FollowUpSectionKey; label: string }> = [
-  { key: "all", label: "全部" },
+  { key: "active", label: "关注中" },
   { key: "due", label: "待复查" },
   { key: "soon", label: "近期复查" },
   { key: "later", label: "以后复查" },
@@ -627,11 +618,14 @@ const sections: ReadonlyArray<{ key: FollowUpSectionKey; label: string }> = [
   { key: "overdue", label: "已超期" },
 ];
 const groups = computed(() => groupFollowUpItems(items.value));
-const allItems = computed(() => [
+/**
+ * 关注中：所有 attention_status=active 的事项。active 事项必然按复查时间落在 due/soon/later 之一，
+ * 因此它同时包含已超期的事项（已超期是过滤视图，不参与该归类）。已结束的事项只属于「已结束」。
+ */
+const activeItems = computed(() => [
   ...groups.value.due,
   ...groups.value.soon,
   ...groups.value.later,
-  ...groups.value.ended,
 ]);
 function isOverdue(item: FollowUpItem) {
   return item.attentionStatus === "active" && externalDeadlineReached(item);
@@ -645,7 +639,7 @@ const overdueItems = computed(() =>
     ),
 );
 const sectionCounts = computed<Record<FollowUpSectionKey, number>>(() => ({
-  all: allItems.value.length,
+  active: activeItems.value.length,
   due: groups.value.due.length,
   soon: groups.value.soon.length,
   later: groups.value.later.length,
@@ -653,7 +647,7 @@ const sectionCounts = computed<Record<FollowUpSectionKey, number>>(() => ({
   overdue: overdueItems.value.length,
 }));
 const visibleItems = computed(() => {
-  if (activeGroup.value === "all") return allItems.value;
+  if (activeGroup.value === "active") return activeItems.value;
   const groupItems =
     activeGroup.value === "overdue"
       ? overdueItems.value
@@ -662,15 +656,15 @@ const visibleItems = computed(() => {
 });
 const selected = computed(() => items.value.find((item) => item.id === selectedId.value) ?? null);
 function selectSection(key: FollowUpSectionKey) {
-  activeGroup.value = key === "overdue" && activeGroup.value === "overdue" ? "all" : key;
+  activeGroup.value = key === "overdue" && activeGroup.value === "overdue" ? "active" : key;
 }
 const activeGroupLabel = computed(
   () => sections.find((section) => section.key === activeGroup.value)?.label ?? "",
 );
 const emptyDescription = computed(() =>
-  filters.keyword || filters.personId || filters.priority || filters.attentionStatus
+  filters.keyword || filters.personId || filters.priority
     ? "当前筛选条件下暂无关注事项"
-    : activeGroup.value === "all"
+    : activeGroup.value === "active"
       ? "暂无关注事项"
       : `${activeGroupLabel.value}暂无关注事项`,
 );
@@ -763,9 +757,7 @@ async function loadAssignees() {
   assignees.value = result.items;
 }
 function hasActiveFilters() {
-  return Boolean(
-    filters.keyword || filters.personId || filters.priority || filters.attentionStatus,
-  );
+  return Boolean(filters.keyword || filters.personId || filters.priority);
 }
 function emitDueCount(result: FollowUpItem[]) {
   emit("dueCountChange", groupFollowUpItems(result).due.length);
@@ -781,7 +773,6 @@ async function loadItems(refreshDueCount = false, keepProcessed = false) {
       keyword: filters.keyword,
       personId: filters.personId,
       priority: filters.priority,
-      attentionStatus: filters.attentionStatus,
     });
     if (sequence !== loadSequence) return;
     items.value = result;
@@ -926,7 +917,7 @@ function viewContains(item: FollowUpItem) {
 }
 function markProcessedAfterSave(itemId: number, mark: FollowUpProcessedMark) {
   const current = items.value.find((item) => item.id === itemId);
-  if (current && activeGroup.value !== "all" && !viewContains(current))
+  if (current && activeGroup.value !== "active" && !viewContains(current))
     processedMarks.value.set(itemId, mark);
   else processedMarks.value.delete(itemId);
 }

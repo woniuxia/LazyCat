@@ -61,7 +61,6 @@ export interface FollowUpFilters {
   keyword: string;
   personId: number | null;
   priority: TodoPriority | null;
-  attentionStatus: FollowUpAttentionStatus | null;
 }
 export type FollowUpGroup = "due" | "soon" | "later" | "ended";
 export type { TodoAssignee };
