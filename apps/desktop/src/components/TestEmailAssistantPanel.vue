@@ -211,15 +211,34 @@
             <span class="section-index">03</span>
             <h3 id="preview-section-title">实时预览</h3>
           </div>
-          <el-button
-            type="primary"
-            :icon="CopyDocument"
-            :disabled="missingEmailPlaceholders.length > 0 || !emailTemplate"
-            @click="copyEmail"
-          >
-            复制正文
-          </el-button>
+          <div class="preview-actions">
+            <el-button :icon="DocumentCopy" :disabled="!canCopyEmailTitle" @click="copyEmailTitle">
+              复制标题
+            </el-button>
+            <el-button
+              type="primary"
+              :icon="CopyDocument"
+              :disabled="missingEmailPlaceholders.length > 0 || !emailTemplate"
+              @click="copyEmail"
+            >
+              复制正文
+            </el-button>
+          </div>
         </div>
+        <div class="email-title-row">
+          <span class="email-title-label">邮件标题</span>
+          <span class="email-title-text" :title="emailTitle">{{ emailTitle }}</span>
+        </div>
+        <p v-if="!titleFieldAvailable" class="validation-message" role="alert">
+          复制标题前请先选择含「应用系统名称」字段的 Word 模板
+        </p>
+        <p
+          v-else-if="missingEmailTitlePlaceholders.length > 0"
+          class="validation-message"
+          role="alert"
+        >
+          复制标题前请填写：{{ missingEmailTitlePlaceholders.join("、") }}
+        </p>
         <pre class="email-preview" aria-label="邮件正文预览">{{ emailPreview }}</pre>
         <div v-if="missingEmailPlaceholders.length > 0" class="validation-message" role="alert">
           复制前请填写：{{ missingEmailPlaceholders.join("、") }}
@@ -230,7 +249,6 @@
         </div>
       </section>
     </div>
-
   </section>
 </template>
 
@@ -243,6 +261,7 @@ import {
   CopyDocument,
   Delete,
   DocumentAdd,
+  DocumentCopy,
   EditPen,
   FolderOpened,
   Plus,
@@ -255,6 +274,7 @@ import {
   BUILTIN_TEST_EMAIL_TEMPLATE_ID,
   BUILTIN_TEST_EMAIL_TEMPLATE_NAME,
   DEFAULT_TEST_EMAIL_TEMPLATE,
+  DEFAULT_TEST_EMAIL_TITLE_TEMPLATE,
   type TestEmailBodyTemplate,
   getMissingPlaceholders,
   hasTestEmailTemplateNameConflict,
@@ -263,9 +283,11 @@ import {
   extractPlaceholders,
   normalizeTestEmailBodyTemplates,
   renderEmailTemplate,
+  renderEmailTitle,
 } from "../utils/testEmailAssistant";
 
 const LAST_EMAIL_TEMPLATE_ID_SETTING_KEY = "test-email-assistant:last-email-template-id";
+const EMAIL_TITLE_PLACEHOLDERS = extractPlaceholders(DEFAULT_TEST_EMAIL_TITLE_TEMPLATE);
 
 const templatePath = ref("");
 const wordPlaceholders = ref<string[]>([]);
@@ -302,6 +324,16 @@ const missingWordPlaceholders = computed(() =>
   getMissingPlaceholders(wordPlaceholders.value, values),
 );
 const emailPreview = computed(() => renderEmailTemplate(emailTemplate.value, values));
+const emailTitle = computed(() => renderEmailTitle(values));
+const missingEmailTitlePlaceholders = computed(() =>
+  getMissingPlaceholders(EMAIL_TITLE_PLACEHOLDERS, values),
+);
+const titleFieldAvailable = computed(() =>
+  EMAIL_TITLE_PLACEHOLDERS.every((name) => allPlaceholders.value.includes(name)),
+);
+const canCopyEmailTitle = computed(
+  () => titleFieldAvailable.value && missingEmailTitlePlaceholders.value.length === 0,
+);
 const hasValues = computed(() => Object.values(values).some((value) => value.length > 0));
 const isEmailTemplateDirty = computed(
   () => emailTemplate.value !== loadedEmailTemplateContent.value,
@@ -751,6 +783,24 @@ async function copyEmail() {
   }
 }
 
+async function copyEmailTitle() {
+  if (!titleFieldAvailable.value) {
+    errorMessage.value = "复制标题失败：请先选择含「应用系统名称」字段的 Word 模板";
+    return;
+  }
+  if (missingEmailTitlePlaceholders.value.length > 0) {
+    errorMessage.value = `复制标题失败：请填写 ${missingEmailTitlePlaceholders.value.join("、")}`;
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(emailTitle.value);
+    errorMessage.value = "";
+    ElMessage.success("邮件标题已复制");
+  } catch (error) {
+    errorMessage.value = `复制标题失败：${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
 async function generateDocument() {
   if (missingWordPlaceholders.value.length > 0) {
     errorMessage.value = `生成测试报告失败：请填写 ${missingWordPlaceholders.value.join("、")}`;
@@ -796,7 +846,9 @@ async function revealOutput() {
 .generate-row,
 .output-result,
 .placeholder-summary,
-.output-copy {
+.output-copy,
+.preview-actions,
+.email-title-row {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -986,6 +1038,40 @@ async function revealOutput() {
   overflow-wrap: anywhere;
 }
 
+.preview-actions {
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.preview-actions > .el-button + .el-button {
+  margin-left: 0;
+}
+
+.email-title-row {
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-md);
+  background: var(--lc-surface-1);
+}
+
+.email-title-label {
+  flex: 0 0 auto;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.email-title-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .email-preview {
   box-sizing: border-box;
   min-height: 230px;
@@ -1123,6 +1209,11 @@ async function revealOutput() {
 
   .preview-section {
     padding-left: 2px;
+  }
+
+  .preview-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 }
 </style>

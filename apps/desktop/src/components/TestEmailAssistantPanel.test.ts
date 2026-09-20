@@ -170,6 +170,19 @@ async function flushPanel(): Promise<void> {
   }
 }
 
+function stubClipboardWriteText() {
+  const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const writeText = vi.fn(() => Promise.resolve());
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  return {
+    writeText,
+    restore() {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    },
+  };
+}
+
 interface MountPanelOptions {
   restoredTemplate?: unknown;
   restoreError?: Error;
@@ -337,6 +350,18 @@ describe("TestEmailAssistantPanel source structure", () => {
     expect(source).toContain(".template-library-actions");
     expect(source).toContain("flex-basis: 220px");
     expect(source).toContain("text-overflow: ellipsis");
+  });
+
+  it("derives the email title from the shared system name and copies it on its own", () => {
+    expect(source).toContain("navigator.clipboard.writeText(emailTitle.value)");
+    expect(source).toContain(':disabled="!canCopyEmailTitle"');
+    expect(source).toContain(
+      "EMAIL_TITLE_PLACEHOLDERS.every((name) => allPlaceholders.value.includes(name))",
+    );
+    expect(source).toContain("复制标题前请先选择含「应用系统名称」字段的 Word 模板");
+    expect(source).toContain("missingEmailTitlePlaceholders.join");
+    expect(source).toContain(':title="emailTitle"');
+    expect(source).toContain(".email-title-text");
   });
 });
 
@@ -710,6 +735,63 @@ describe("TestEmailAssistantPanel template library behavior", () => {
     });
     expect(success).toHaveBeenNthCalledWith(1, "邮件正文模板已重命名");
     expect(success).toHaveBeenNthCalledWith(2, "邮件正文模板已删除");
+    app.unmount();
+  });
+});
+
+describe("TestEmailAssistantPanel email title behavior", () => {
+  it("keeps the copy title action gated until the system name is filled", async () => {
+    vi.spyOn(ElMessage, "success").mockReturnValue(undefined as never);
+    const clipboard = stubClipboardWriteText();
+    const { app, root } = await mountPanel([], {
+      restoredTemplate: {
+        templatePath: "C:\\reports\\last-template.docx",
+        placeholders: ["应用系统名称", "功能需求内容"],
+      },
+    });
+
+    try {
+      expect(
+        nodeText(
+          findNode(root, (node) =>
+            String(node.props.class ?? "").includes("email-title-row"),
+          ) as HostNode,
+        ),
+      ).toContain("{{应用系统名称}}功能优化测试");
+      expect(nodeText(root)).toContain("复制标题前请填写：应用系统名称");
+      expect(findButton(root, "复制标题")?.props.disabled).toBe(true);
+
+      (
+        findNodeByAriaLabel(root, "应用系统名称")?.props["onUpdate:modelValue"] as (
+          value: string,
+        ) => void
+      )("  OA系统  ");
+      await flushPanel();
+
+      expect(clipboard.writeText).not.toHaveBeenCalled();
+      expect(findButton(root, "复制标题")?.props.disabled).toBe(false);
+
+      await (findButton(root, "复制标题")?.props.onClick as () => Promise<void>)();
+      await flushPanel();
+
+      expect(clipboard.writeText).toHaveBeenCalledWith("OA系统功能优化测试");
+    } finally {
+      clipboard.restore();
+    }
+
+    app.unmount();
+  });
+
+  it("asks for a Word template carrying the system name field when it is missing", async () => {
+    const { app, root } = await mountPanel([], {
+      restoredTemplate: {
+        templatePath: "C:\\reports\\last-template.docx",
+        placeholders: ["称呼", "功能需求内容"],
+      },
+    });
+
+    expect(nodeText(root)).toContain("复制标题前请先选择含「应用系统名称」字段的 Word 模板");
+    expect(findButton(root, "复制标题")?.props.disabled).toBe(true);
     app.unmount();
   });
 });

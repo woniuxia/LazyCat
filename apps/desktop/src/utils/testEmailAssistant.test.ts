@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   BUILTIN_TEST_EMAIL_TEMPLATE_ID,
   BUILTIN_TEST_EMAIL_TEMPLATE_NAME,
+  DEFAULT_TEST_EMAIL_TITLE_TEMPLATE,
   extractPlaceholders,
   getMissingPlaceholders,
   hasTestEmailTemplateNameConflict,
@@ -9,6 +10,7 @@ import {
   mergePlaceholders,
   normalizeTestEmailBodyTemplates,
   renderEmailTemplate,
+  renderEmailTitle,
 } from "./testEmailAssistant";
 
 describe("test email assistant body template utilities", () => {
@@ -106,6 +108,29 @@ describe("test email assistant placeholder utilities", () => {
   it("renders values including special characters and multiline text", () => {
     expect(renderEmailTemplate("{{称呼}}：{{内容}}", { 称呼: "张三", 内容: "A & <B>\nC" })).toBe(
       "张三：A & <B>\nC",
+    );
+  });
+});
+
+describe("test email assistant title utilities", () => {
+  it("joins the system name with the fixed title suffix", () => {
+    expect(renderEmailTitle({ 应用系统名称: "OA系统" })).toBe("OA系统功能优化测试");
+  });
+
+  it("trims the system name edges and keeps inner whitespace", () => {
+    expect(renderEmailTitle({ 应用系统名称: "  OA 系统  " })).toBe("OA 系统功能优化测试");
+  });
+
+  it("keeps the placeholder instead of building a partial title", () => {
+    expect(renderEmailTitle({})).toBe(DEFAULT_TEST_EMAIL_TITLE_TEMPLATE);
+    expect(renderEmailTitle({ 应用系统名称: "" })).toBe("{{应用系统名称}}功能优化测试");
+    expect(renderEmailTitle({ 应用系统名称: "   " })).toBe(DEFAULT_TEST_EMAIL_TITLE_TEMPLATE);
+  });
+
+  it("ignores unrelated fields", () => {
+    expect(renderEmailTitle({ 功能需求内容: "需求 A" })).toBe(DEFAULT_TEST_EMAIL_TITLE_TEMPLATE);
+    expect(renderEmailTitle({ 功能需求内容: "需求 A", 应用系统名称: "支付系统" })).toBe(
+      "支付系统功能优化测试",
     );
   });
 });

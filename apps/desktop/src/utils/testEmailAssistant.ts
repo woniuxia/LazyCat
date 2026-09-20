@@ -1,6 +1,8 @@
 export const DEFAULT_TEST_EMAIL_TEMPLATE =
   "{{称呼}}：\n\n{{功能需求内容}}已完成开发与自测，现提请测试。\n\n测试步骤：\n{{测试步骤}}\n\n请协助验证，如有问题请及时反馈，谢谢。";
 
+export const DEFAULT_TEST_EMAIL_TITLE_TEMPLATE = "{{应用系统名称}}功能优化测试";
+
 export const BUILTIN_TEST_EMAIL_TEMPLATE_ID = "builtin-default";
 export const BUILTIN_TEST_EMAIL_TEMPLATE_NAME = "默认模板";
 
@@ -148,4 +150,17 @@ export function renderEmailTemplate(
   }
 
   return rendered;
+}
+
+/**
+ * Renders the email title from the shared field values. Only blank-trimmed values are passed to
+ * the renderer, so an unfilled system name keeps its placeholder instead of a partial title.
+ */
+export function renderEmailTitle(values: Readonly<Record<string, string | undefined>>): string {
+  const context: Record<string, string> = {};
+  for (const name of extractPlaceholders(DEFAULT_TEST_EMAIL_TITLE_TEMPLATE)) {
+    const value = (values[name] ?? "").trim();
+    if (value) context[name] = value;
+  }
+  return renderEmailTemplate(DEFAULT_TEST_EMAIL_TITLE_TEMPLATE, context);
 }
