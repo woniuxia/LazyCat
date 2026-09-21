@@ -2,9 +2,9 @@ use chrono::{Datelike, Days, NaiveDate, Weekday};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
+use tokio_util::sync::CancellationToken;
 use walkdir::WalkDir;
 use zip::write::SimpleFileOptions;
 
@@ -91,7 +91,7 @@ impl ArchiveSession {
         folder_name: &str,
         run_id: &str,
         overwrite_existing: bool,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
     ) -> Result<Self, ArchiveError> {
         validate_folder_name(folder_name).map_err(ArchiveError::Failed)?;
         check_cancel(cancelled)?;
@@ -144,17 +144,17 @@ impl ArchiveSession {
         })
     }
 
-    pub fn commit(&mut self, cancelled: &AtomicBool) -> Result<PathBuf, ArchiveError> {
+    pub fn commit(&mut self, cancelled: &CancellationToken) -> Result<PathBuf, ArchiveError> {
         self.commit_with_rename(cancelled, rename_with_retry)
     }
 
     pub(super) fn commit_with_rename<R>(
         &mut self,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         mut rename: R,
     ) -> Result<PathBuf, ArchiveError>
     where
-        R: FnMut(&Path, &Path, Option<&AtomicBool>) -> Result<(), RenameFailure>,
+        R: FnMut(&Path, &Path, Option<&CancellationToken>) -> Result<(), RenameFailure>,
     {
         check_cancel(cancelled)?;
         let mut backup_created = false;
@@ -267,8 +267,8 @@ impl Drop for StagingGuard {
     }
 }
 
-fn check_cancel(cancelled: &AtomicBool) -> Result<(), ArchiveError> {
-    if cancelled.load(Ordering::Acquire) {
+fn check_cancel(cancelled: &CancellationToken) -> Result<(), ArchiveError> {
+    if cancelled.is_cancelled() {
         Err(ArchiveError::Cancelled)
     } else {
         Ok(())
@@ -294,7 +294,7 @@ fn is_retryable_rename_error(_error: &io::Error) -> bool {
 fn rename_with_retry_using<R, S>(
     source: &Path,
     target: &Path,
-    cancelled: Option<&AtomicBool>,
+    cancelled: Option<&CancellationToken>,
     retry_delays: &[Duration],
     mut rename: R,
     mut sleep: S,
@@ -311,7 +311,7 @@ where
                 let Some(delay) = retry_delays.next() else {
                     return Err(RenameFailure::Io(error));
                 };
-                if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                if cancelled.is_some_and(|token| token.is_cancelled()) {
                     return Err(RenameFailure::Cancelled);
                 }
                 sleep(delay);
@@ -332,7 +332,7 @@ const RENAME_RETRY_DELAYS: [Duration; 5] = [
 fn rename_with_retry(
     source: &Path,
     target: &Path,
-    cancelled: Option<&AtomicBool>,
+    cancelled: Option<&CancellationToken>,
 ) -> Result<(), RenameFailure> {
     rename_with_retry_using(
         source,
@@ -434,7 +434,11 @@ fn io_error(
     ))
 }
 
-fn copy_file(source: &Path, target: &Path, cancelled: &AtomicBool) -> Result<(), ArchiveError> {
+fn copy_file(
+    source: &Path,
+    target: &Path,
+    cancelled: &CancellationToken,
+) -> Result<(), ArchiveError> {
     check_cancel(cancelled)?;
     let source_file =
         File::open(source).map_err(|error| io_error("读取产物", source, target, error))?;
@@ -468,7 +472,7 @@ fn copy_file(source: &Path, target: &Path, cancelled: &AtomicBool) -> Result<(),
 fn copy_path_with_root(
     source: &Path,
     destination_root: &Path,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
 ) -> Result<(), ArchiveError> {
     let root_name = source_name(source)?;
     let destination = destination_root.join(&root_name);
@@ -506,7 +510,7 @@ fn copy_path_with_root(
 fn zip_directory_with_root(
     source: &Path,
     destination_zip: &Path,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
 ) -> Result<(), ArchiveError> {
     if let Some(parent) = destination_zip.parent() {
         fs::create_dir_all(parent)
@@ -573,7 +577,7 @@ pub fn archive_frontend_artifact(
     source: &Path,
     mode: &str,
     staging_path: &Path,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     mut emit: impl FnMut(&str),
 ) -> Result<String, ArchiveError> {
     if !source.is_dir() {
@@ -602,7 +606,7 @@ pub fn archive_frontend_artifact(
 pub fn archive_backend_artifact(
     source: &Path,
     staging_path: &Path,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     mut emit: impl FnMut(&str),
 ) -> Result<String, ArchiveError> {
     if !source.is_file() {
@@ -642,7 +646,7 @@ pub fn validate_artifact_target_collision(
 #[cfg(test)]
 pub fn archive_artifacts(
     request: &ArchiveRequest,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     mut emit: impl FnMut(&str),
 ) -> Result<PathBuf, ArchiveError> {
     validate_folder_name(&request.folder_name).map_err(ArchiveError::Failed)?;
@@ -714,10 +718,15 @@ pub fn archive_artifacts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cancelled_token() -> CancellationToken {
+        let token = CancellationToken::new();
+        token.cancel();
+        token
+    }
     use chrono::NaiveDate;
     use std::fs;
     use std::path::Path;
-    use std::sync::atomic::AtomicBool;
     use std::time::Duration;
     use uuid::Uuid;
     use zip::ZipArchive;
@@ -798,7 +807,7 @@ mod tests {
                 folder_name: "20260723-客户门户".into(),
                 run_id: "run-copy".into(),
             },
-            &AtomicBool::new(false),
+            &CancellationToken::new(),
             |_| {},
         )
         .unwrap();
@@ -815,7 +824,7 @@ mod tests {
         fs::create_dir_all(&frontend).unwrap();
         fs::create_dir_all(&output).unwrap();
         fs::write(frontend.join("index.html"), "ok").unwrap();
-        let cancelled = AtomicBool::new(false);
+        let cancelled = CancellationToken::new();
         let mut session = ArchiveSession::create(
             &output,
             "20260723-部分成功",
@@ -854,7 +863,7 @@ mod tests {
         let final_path = output.join("release");
         fs::create_dir_all(&final_path).unwrap();
         fs::write(final_path.join("stale.txt"), "old").unwrap();
-        let cancelled = AtomicBool::new(false);
+        let cancelled = CancellationToken::new();
         let mut session =
             ArchiveSession::create(&output, "release", "run-overwrite", true, &cancelled).unwrap();
         fs::write(session.staging_path().join("new.txt"), "new").unwrap();
@@ -879,7 +888,7 @@ mod tests {
         let backup_path = output.join(".lazycat-release-package-run-cleanup.backup");
         fs::create_dir_all(&final_path).unwrap();
         fs::write(final_path.join("old.txt"), "old").unwrap();
-        let cancelled = AtomicBool::new(false);
+        let cancelled = CancellationToken::new();
         let mut session =
             ArchiveSession::create(&output, "release", "run-cleanup", true, &cancelled).unwrap();
         fs::write(session.staging_path().join("new.txt"), "new").unwrap();
@@ -921,7 +930,7 @@ mod tests {
         let final_path = output.join("release");
         fs::create_dir_all(&final_path).unwrap();
         fs::write(final_path.join("old.txt"), "old").unwrap();
-        let cancelled = AtomicBool::new(false);
+        let cancelled = CancellationToken::new();
         let mut session =
             ArchiveSession::create(&output, "release", "run-rollback", true, &cancelled).unwrap();
         fs::remove_dir_all(session.staging_path()).unwrap();
@@ -944,7 +953,7 @@ mod tests {
         let final_path = output.join("release");
         fs::create_dir_all(&final_path).unwrap();
         fs::write(final_path.join("old.txt"), "old").unwrap();
-        let cancelled = AtomicBool::new(false);
+        let cancelled = CancellationToken::new();
         let mut session =
             ArchiveSession::create(&output, "release", "run-cancel-retry", true, &cancelled)
                 .unwrap();
@@ -956,7 +965,7 @@ mod tests {
             if rename_count == 1 {
                 fs::rename(source, target).map_err(RenameFailure::Io)
             } else if rename_count == 2 {
-                cancelled.store(true, Ordering::Release);
+                cancelled.cancel();
                 Err(RenameFailure::Cancelled)
             } else {
                 rename_with_retry(source, target, retry_cancelled)
@@ -983,7 +992,7 @@ mod tests {
             "release",
             "run-file-target",
             true,
-            &AtomicBool::new(false),
+            &CancellationToken::new(),
         );
 
         assert!(
@@ -994,7 +1003,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn access_denied_rename_retries_until_success() {
-        let cancelled = AtomicBool::new(false);
+        let cancelled = CancellationToken::new();
         let mut attempts = 0;
         let mut sleeps = 0;
 
@@ -1066,7 +1075,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn access_denied_rename_honors_cancellation_before_waiting() {
-        let cancelled = AtomicBool::new(true);
+        let cancelled = cancelled_token();
         let mut attempts = 0;
 
         let result = rename_with_retry_using(
@@ -1105,7 +1114,7 @@ mod tests {
                 folder_name: "20260723-客户门户".into(),
                 run_id: "run-zip".into(),
             },
-            &AtomicBool::new(false),
+            &CancellationToken::new(),
             |_| {},
         )
         .unwrap();
@@ -1133,13 +1142,13 @@ mod tests {
                 folder_name: "20260723-客户门户".into(),
                 run_id: "run-collision".into(),
             },
-            &AtomicBool::new(false),
+            &CancellationToken::new(),
             |_| {},
         )
         .unwrap_err();
         assert!(matches!(error, ArchiveError::Failed(message) if message.contains("名称冲突")));
 
-        let cancelled = AtomicBool::new(true);
+        let cancelled = cancelled_token();
         let error = archive_artifacts(
             &ArchiveRequest {
                 frontend_artifact: frontend,
@@ -1177,7 +1186,7 @@ mod tests {
                 folder_name: "20260723-unicode".into(),
                 run_id: "run-unicode-collision".into(),
             },
-            &AtomicBool::new(false),
+            &CancellationToken::new(),
             |_| {},
         )
         .unwrap_err();
@@ -1207,7 +1216,7 @@ mod tests {
                 folder_name: "20260723-ordinal-ignore-case".into(),
                 run_id: "run-ordinal-ignore-case".into(),
             },
-            &AtomicBool::new(false),
+            &CancellationToken::new(),
             |_| {},
         )
         .unwrap();
@@ -1260,7 +1269,7 @@ mod tests {
                 folder_name: "20260723-non-utf8".into(),
                 run_id: "run-non-utf8".into(),
             },
-            &AtomicBool::new(false),
+            &CancellationToken::new(),
             |_| {},
         )
         .unwrap_err();
@@ -1279,7 +1288,7 @@ mod tests {
         fs::create_dir_all(&output).unwrap();
         fs::write(frontend.join("index.html"), "ok").unwrap();
         fs::write(&backend, "jar").unwrap();
-        let cancelled = AtomicBool::new(false);
+        let cancelled = CancellationToken::new();
 
         let error = archive_artifacts(
             &ArchiveRequest {
@@ -1291,7 +1300,7 @@ mod tests {
                 run_id: "run-staging-cancel".into(),
             },
             &cancelled,
-            |_| cancelled.store(true, Ordering::Release),
+            |_| cancelled.cancel(),
         )
         .unwrap_err();
 

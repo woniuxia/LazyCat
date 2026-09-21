@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,6 +9,7 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 use tar::{Builder, EntryType, Header};
 use tempfile::{Builder as TempBuilder, TempDir};
+use tokio_util::sync::CancellationToken;
 
 use super::release_package_artifact::{ArtifactEntry, ArtifactManifest};
 use super::release_package_model::ReleaseTarget;
@@ -62,12 +62,12 @@ impl TransferError {
 
 struct CancelReader<'a, R> {
     inner: R,
-    cancelled: &'a AtomicBool,
+    cancelled: &'a CancellationToken,
 }
 
 impl<R: Read> Read for CancelReader<'_, R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.cancelled.load(Ordering::Acquire) {
+        if self.cancelled.is_cancelled() {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
                 "compression cancelled",
@@ -79,14 +79,14 @@ impl<R: Read> Read for CancelReader<'_, R> {
 
 pub fn create_frontend_transfer(
     manifest: &ArtifactManifest,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
 ) -> Result<FrontendTransferArchive, TransferError> {
     create_frontend_transfer_with(manifest, cancelled, None, |_| {})
 }
 
 fn create_frontend_transfer_with(
     manifest: &ArtifactManifest,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     temp_parent: Option<&Path>,
     mut after_entry: impl FnMut(usize),
 ) -> Result<FrontendTransferArchive, TransferError> {
@@ -130,7 +130,7 @@ fn create_frontend_transfer_with(
 fn write_archive(
     manifest: &ArtifactManifest,
     archive_path: &Path,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     after_entry: &mut dyn FnMut(usize),
 ) -> Result<(), TransferError> {
     let archive_file = File::create(archive_path)
@@ -164,7 +164,7 @@ fn write_archive(
             cancelled,
         };
         if let Err(error) = archive.append(&header, &mut reader) {
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return Err(TransferError::cancelled());
             }
             return Err(TransferError::failed(format!(
@@ -275,8 +275,8 @@ fn local_entry_metadata(
     Ok(metadata)
 }
 
-fn check_cancelled(cancelled: &AtomicBool) -> Result<(), TransferError> {
-    if cancelled.load(Ordering::Acquire) {
+fn check_cancelled(cancelled: &CancellationToken) -> Result<(), TransferError> {
+    if cancelled.is_cancelled() {
         Err(TransferError::cancelled())
     } else {
         Ok(())
@@ -291,13 +291,12 @@ pub(crate) fn create_preflight_probe_archive() -> Result<FrontendTransferArchive
     )
     .map_err(|error| format!("写入预检探针失败：{error}"))?;
     let manifest = ArtifactManifest::from_directory(ReleaseTarget::Frontend, source_dir.path())?;
-    create_frontend_transfer(&manifest, &AtomicBool::new(false)).map_err(|error| error.message)
+    create_frontend_transfer(&manifest, &CancellationToken::new()).map_err(|error| error.message)
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::sync::atomic::AtomicBool;
 
     use flate2::read::GzDecoder;
     use tar::Archive;
@@ -331,7 +330,7 @@ mod tests {
         fs::write(source.join("中文.txt"), "内容").unwrap();
         let manifest = ArtifactManifest::from_directory(ReleaseTarget::Frontend, &source).unwrap();
 
-        let transfer = create_frontend_transfer(&manifest, &AtomicBool::new(false)).unwrap();
+        let transfer = create_frontend_transfer(&manifest, &CancellationToken::new()).unwrap();
         let decoder = GzDecoder::new(File::open(transfer.path()).unwrap());
         let mut archive = Archive::new(decoder);
         let mut entries = archive.entries().unwrap();
@@ -366,14 +365,14 @@ mod tests {
         for path in ["../escape.txt", "/absolute.txt", "a\\b.txt"] {
             let mut manifest = base.clone();
             manifest.entries[0].relative_path = path.into();
-            assert!(create_frontend_transfer(&manifest, &AtomicBool::new(false)).is_err());
+            assert!(create_frontend_transfer(&manifest, &CancellationToken::new()).is_err());
         }
 
         let mut directory_entry = base.clone();
         directory_entry.entries[0].relative_path = "folder".into();
         directory_entry.entries[0].size = 0;
         fs::create_dir(source.join("folder")).unwrap();
-        assert!(create_frontend_transfer(&directory_entry, &AtomicBool::new(false)).is_err());
+        assert!(create_frontend_transfer(&directory_entry, &CancellationToken::new()).is_err());
     }
 
     #[cfg(any(unix, windows))]
@@ -401,7 +400,7 @@ mod tests {
             file_count: 1,
             total_bytes: 6,
         };
-        assert!(create_frontend_transfer(&manifest, &AtomicBool::new(false)).is_err());
+        assert!(create_frontend_transfer(&manifest, &CancellationToken::new()).is_err());
     }
 
     #[test]
@@ -415,10 +414,10 @@ mod tests {
         fs::write(source.join("b.txt"), "b").unwrap();
         let manifest = ArtifactManifest::from_directory(ReleaseTarget::Frontend, &source).unwrap();
 
-        let cancelled = AtomicBool::new(false);
+        let cancelled = CancellationToken::new();
         let error =
             create_frontend_transfer_with(&manifest, &cancelled, Some(&temp_parent), |_| {
-                cancelled.store(true, Ordering::Release)
+                cancelled.cancel()
             })
             .unwrap_err();
         assert!(error.cancelled);
@@ -427,7 +426,7 @@ mod tests {
         let changed_path = source.join("b.txt");
         let error = create_frontend_transfer_with(
             &manifest,
-            &AtomicBool::new(false),
+            &CancellationToken::new(),
             Some(&temp_parent),
             |index| {
                 if index == 0 {

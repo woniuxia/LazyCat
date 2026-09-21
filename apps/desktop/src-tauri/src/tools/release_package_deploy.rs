@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use super::release_package_artifact::{ArtifactEntry, ArtifactManifest};
 use super::release_package_model::ReleaseTarget;
 use super::release_package_transfer::{create_frontend_transfer, FrontendTransferArchive};
+use tokio_util::sync::CancellationToken;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RemoteKind {
     File,
@@ -157,28 +159,28 @@ pub trait RemoteFs: Send {
         &mut self,
         remote_path: &str,
         local_path: &Path,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         progress: &mut dyn FnMut(u64),
     ) -> Result<(), DeployError>;
     fn extract_tar_gz(
         &mut self,
         archive_path: &str,
         destination: &str,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
     ) -> Result<(), DeployError>;
     fn rename(&mut self, source: &str, target: &str) -> Result<(), DeployError>;
     fn remove_tree(&mut self, path: &str) -> Result<(), DeployError>;
     fn execute_command(
         &mut self,
         command: &str,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         output: &mut dyn FnMut(&str, String),
     ) -> Result<RemoteCommandResult, DeployError>;
 
     fn execute_command_with_timeout(
         &mut self,
         command: &str,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         timeout: Duration,
         output: &mut dyn FnMut(&str, String),
     ) -> Result<RemoteCommandResult, DeployError> {
@@ -192,7 +194,7 @@ pub trait RemoteFs: Send {
         &mut self,
         _path: &str,
         _lines: u32,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         output: &mut dyn FnMut(&str, String),
     ) -> Result<RemoteCommandResult, DeployError> {
         let _ = cancelled;
@@ -293,7 +295,7 @@ impl DeploymentPlan {
                 && target.frontend_archive.is_none()
             {
                 target.frontend_archive = Some(
-                    create_frontend_transfer(&target.manifest, &AtomicBool::new(false))
+                    create_frontend_transfer(&target.manifest, &CancellationToken::new())
                         .map_err(|error| DeployError::failed(error.message))?,
                 );
             }
@@ -351,7 +353,7 @@ impl DeploymentPlan {
     pub(crate) fn prepare_remote(
         &self,
         remote: &mut dyn RemoteFs,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
     ) -> Result<(), DeployError> {
         for transaction in &self.transactions {
             check_cancelled(cancelled)?;
@@ -410,7 +412,7 @@ impl DeploymentPlan {
         &self,
         index: usize,
         remote: &mut dyn RemoteFs,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         progress: &mut dyn FnMut(u64, &str),
         event: &dyn Fn(DeployEvent),
     ) -> Result<(), DeployError> {
@@ -423,7 +425,7 @@ impl DeploymentPlan {
             .transactions
             .get(index)
             .ok_or_else(|| DeployError::failed("部署事务索引无效"))?;
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             return Err(DeployError::cancelled());
         }
         match target.manifest.target {
@@ -602,13 +604,13 @@ impl DeploymentPlan {
     pub(crate) fn commit(
         &mut self,
         remote: &mut dyn RemoteFs,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
     ) -> Result<(), DeployError> {
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             return self.cancel_and_cleanup(remote);
         }
         for index in 0..self.transactions.len() {
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return self.cancel_during_commit(remote, index);
             }
             if self.transactions[index].expected_exists {
@@ -629,7 +631,7 @@ impl DeploymentPlan {
                 }
                 self.transactions[index].backed_up = true;
             }
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return self.cancel_during_commit(remote, index + 1);
             }
             if let Err(error) = remote.rename(
@@ -700,8 +702,8 @@ fn frontend_transfer_path(final_path: &str, run_id: &str) -> String {
     format!("{parent}/.lazycat-upload-{run_id}-frontend.tar.gz")
 }
 
-fn check_cancelled(cancelled: &AtomicBool) -> Result<(), DeployError> {
-    if cancelled.load(Ordering::Acquire) {
+fn check_cancelled(cancelled: &CancellationToken) -> Result<(), DeployError> {
+    if cancelled.is_cancelled() {
         Err(DeployError::cancelled())
     } else {
         Ok(())
@@ -827,7 +829,7 @@ fn rollback(remote: &mut dyn RemoteFs, transactions: &[TransactionTarget]) -> Ve
 pub fn deploy(
     remote: &mut dyn RemoteFs,
     request: &DeploymentRequest,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     mut progress: impl FnMut(u64, &str),
 ) -> Result<(), DeployError> {
     let mut plan = DeploymentPlan::new(request.clone())?;
@@ -852,7 +854,7 @@ pub fn deploy(
             return Err(error);
         }
     }
-    if cancelled.load(Ordering::Acquire) {
+    if cancelled.is_cancelled() {
         return plan.cancel_and_cleanup(remote);
     }
     if let Err(mut error) = plan.validate_formal_targets(remote) {
@@ -867,8 +869,8 @@ pub fn deploy(
 pub(crate) fn deploy_parallel(
     remotes: Vec<Box<dyn RemoteFs>>,
     plan: DeploymentPlan,
-    user_cancelled: Arc<AtomicBool>,
-    stop_requested: Arc<AtomicBool>,
+    cancelled: CancellationToken,
+    upload_stop: CancellationToken,
     progress: Arc<dyn Fn(u64, &str) + Send + Sync>,
     event: Arc<dyn Fn(DeployEvent) + Send + Sync>,
     interrupt_transport: Arc<dyn Fn() + Send + Sync>,
@@ -880,8 +882,8 @@ pub(crate) fn deploy_parallel(
 
     let mut remotes = remotes;
     let mut control = remotes.remove(0);
-    if let Err(mut error) = plan.prepare_remote(control.as_mut(), user_cancelled.as_ref()) {
-        if user_cancelled.load(Ordering::Acquire) {
+    if let Err(mut error) = plan.prepare_remote(control.as_mut(), &cancelled) {
+        if cancelled.is_cancelled() {
             return match recover_remote() {
                 Ok(mut recovery) => plan
                     .cancel_and_cleanup(recovery.as_mut())
@@ -912,14 +914,14 @@ pub(crate) fn deploy_parallel(
             .upload_target(
                 0,
                 control.as_mut(),
-                stop_requested.as_ref(),
+                &upload_stop,
                 &mut |bytes, path| progress(bytes, path),
                 event.as_ref(),
             )
             .and_then(|()| plan.verify_target(0, control.as_ref()))
             .and_then(|()| plan.validate_formal_targets(control.as_ref()));
         if let Err(mut error) = upload {
-            if user_cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 match recover_remote() {
                     Ok(mut recovery) => error
                         .recovery_paths
@@ -937,14 +939,14 @@ pub(crate) fn deploy_parallel(
                     .recovery_paths
                     .extend(plan.cleanup_temps(control.as_mut()));
             }
-            if error.cancelled && !user_cancelled.load(Ordering::Acquire) {
+            if error.cancelled && !cancelled.is_cancelled() {
                 error = DeployError::failed("并行上传因其他目标失败而停止");
             }
             error.recovery_paths.sort();
             error.recovery_paths.dedup();
             return Err(error);
         }
-        if user_cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             let mut recovery = match recover_remote() {
                 Ok(remote) => remote,
                 Err(recovery_error) => {
@@ -963,7 +965,7 @@ pub(crate) fn deploy_parallel(
                 .cancel_and_cleanup(recovery.as_mut())
                 .map(|()| DeploymentSuccess::complete(recovery));
         }
-        if stop_requested.load(Ordering::Acquire) {
+        if upload_stop.is_cancelled() {
             let mut error = DeployError::failed("并行上传因其他目标失败而停止");
             error
                 .recovery_paths
@@ -972,7 +974,7 @@ pub(crate) fn deploy_parallel(
             error.recovery_paths.dedup();
             return Err(error);
         }
-        let commit = plan.commit(control.as_mut(), user_cancelled.as_ref());
+        let commit = plan.commit(control.as_mut(), &cancelled);
         return DeploymentSuccess::from_commit(control, commit);
     }
 
@@ -980,34 +982,42 @@ pub(crate) fn deploy_parallel(
     let mut workers = vec![control];
     workers.extend(remotes);
     let transport_interrupted = Arc::new(AtomicBool::new(false));
+    // 哪一次失败算"第一次"必须在上传停止闸门上判定，不能换成别的闩锁：
+    // 闸门同时由中止请求置位，因此"抢不到第一次"就等价于这次失败发生在一个
+    // 已被用户中止的运行里，此时不得记录 first_worker_error（否则中止会表现为上传失败）。
+    // CancellationToken 的 cancel() 没有返回值，表达不了这个一次性判定，故保留独立原子闩锁。
+    let first_failure_claimed = Arc::new(AtomicBool::new(false));
     let first_worker_error = Arc::new(Mutex::new(None));
     let mut handles = Vec::with_capacity(workers.len());
     for (index, mut remote) in workers.into_iter().enumerate() {
         let plan = Arc::clone(&plan);
-        let stop_requested = Arc::clone(&stop_requested);
-        let user_cancelled = Arc::clone(&user_cancelled);
+        let upload_stop = upload_stop.clone();
+        let cancelled = cancelled.clone();
         let progress = Arc::clone(&progress);
         let event = Arc::clone(&event);
         let interrupt_transport = Arc::clone(&interrupt_transport);
         let transport_interrupted = Arc::clone(&transport_interrupted);
+        let first_failure_claimed = Arc::clone(&first_failure_claimed);
         let first_worker_error = Arc::clone(&first_worker_error);
         handles.push(thread::spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 plan.upload_target(
                     index,
                     remote.as_mut(),
-                    stop_requested.as_ref(),
+                    &upload_stop,
                     &mut |bytes, path| progress(bytes, path),
                     event.as_ref(),
                 )
                 .and_then(|()| plan.verify_target(index, remote.as_ref()))
             }))
             .unwrap_or_else(|_| Err(DeployError::failed("远端上传工作线程异常退出")));
-            if result.is_err() && !user_cancelled.load(Ordering::Acquire) {
-                if !stop_requested.swap(true, Ordering::AcqRel) {
+            if result.is_err() && !cancelled.is_cancelled() {
+                if !upload_stop.is_cancelled() && !first_failure_claimed.swap(true, Ordering::AcqRel)
+                {
                     if let Err(error) = &result {
                         *first_worker_error.lock().unwrap() = Some(error.clone());
                     }
+                    upload_stop.cancel();
                     transport_interrupted.store(true, Ordering::Release);
                     interrupt_transport();
                 }
@@ -1055,9 +1065,7 @@ pub(crate) fn deploy_parallel(
             return Err(error);
         }
     };
-    let mut control = if transport_interrupted.load(Ordering::Acquire)
-        || user_cancelled.load(Ordering::Acquire)
-    {
+    let mut control = if transport_interrupted.load(Ordering::Acquire) || cancelled.is_cancelled() {
         match recover_remote() {
             Ok(remote) => remote,
             Err(recovery_error) => {
@@ -1091,12 +1099,12 @@ pub(crate) fn deploy_parallel(
         error.recovery_paths.dedup();
         return Err(error);
     }
-    if user_cancelled.load(Ordering::Acquire) {
+    if cancelled.is_cancelled() {
         return plan
             .cancel_and_cleanup(control.as_mut())
             .map(|()| DeploymentSuccess::complete(control));
     }
-    if stop_requested.load(Ordering::Acquire) {
+    if upload_stop.is_cancelled() {
         let mut error = DeployError::failed("并行上传因其他目标失败而停止");
         error
             .recovery_paths
@@ -1113,9 +1121,10 @@ pub(crate) fn deploy_parallel(
         error.recovery_paths.dedup();
         return Err(error);
     }
-    let commit = plan.commit(control.as_mut(), user_cancelled.as_ref());
+    let commit = plan.commit(control.as_mut(), &cancelled);
     DeploymentSuccess::from_commit(control, commit)
 }
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -1195,6 +1204,13 @@ mod transaction_tests {
         RemoteMetadata,
     };
     use crate::tools::release_package_model::ReleaseTarget;
+    use tokio_util::sync::CancellationToken;
+
+    fn cancelled_token() -> CancellationToken {
+        let token = CancellationToken::new();
+        token.cancel();
+        token
+    }
 
     #[derive(Clone)]
     enum Node {
@@ -1214,7 +1230,7 @@ mod transaction_tests {
         create_dir_calls: Vec<String>,
         fail_rename_targets: VecDeque<String>,
         fail_remove_targets: VecDeque<String>,
-        cancel_after_create_dirs: Option<(usize, Arc<AtomicBool>)>,
+        cancel_after_create_dirs: Option<(usize, CancellationToken)>,
         cancel_during_write: bool,
         command_exit_code: i32,
         command_events: VecDeque<FakeCommandEvent>,
@@ -1304,7 +1320,7 @@ mod transaction_tests {
             self.fail_remove_targets.push_back(path.into());
         }
 
-        fn cancel_after_create_dirs(&mut self, count: usize, cancelled: Arc<AtomicBool>) {
+        fn cancel_after_create_dirs(&mut self, count: usize, cancelled: CancellationToken) {
             self.cancel_after_create_dirs = Some((count, cancelled));
         }
     }
@@ -1339,7 +1355,7 @@ mod transaction_tests {
             self.nodes.insert(path.into(), Node::Directory);
             if let Some((count, cancelled)) = &self.cancel_after_create_dirs {
                 if self.create_dir_calls.len() == *count {
-                    cancelled.store(true, Ordering::Release);
+                    cancelled.cancel();
                 }
             }
             Ok(())
@@ -1378,14 +1394,14 @@ mod transaction_tests {
             &mut self,
             remote_path: &str,
             local_path: &Path,
-            cancelled: &AtomicBool,
+            cancelled: &CancellationToken,
             progress: &mut dyn FnMut(u64),
         ) -> Result<(), DeployError> {
             if self.cancel_during_write {
-                cancelled.store(true, Ordering::Release);
+                cancelled.cancel();
                 return Err(DeployError::cancelled());
             }
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return Err(DeployError::cancelled());
             }
             let content = fs::read(local_path).map_err(DeployError::local_io)?;
@@ -1399,11 +1415,11 @@ mod transaction_tests {
             &mut self,
             archive_path: &str,
             destination: &str,
-            cancelled: &AtomicBool,
+            cancelled: &CancellationToken,
         ) -> Result<(), DeployError> {
             self.extract_calls
                 .push((archive_path.to_string(), destination.to_string()));
-            if self.cancel_during_extract || cancelled.load(Ordering::Acquire) {
+            if self.cancel_during_extract || cancelled.is_cancelled() {
                 return Err(DeployError::cancelled_extraction());
             }
             if self.fail_extract {
@@ -1460,16 +1476,16 @@ mod transaction_tests {
         fn execute_command(
             &mut self,
             command: &str,
-            cancelled: &AtomicBool,
+            cancelled: &CancellationToken,
             output: &mut dyn FnMut(&str, String),
         ) -> Result<RemoteCommandResult, DeployError> {
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return Err(DeployError::cancelled_command());
             }
             self.command_calls.push(command.to_string());
             let mut decoder = RemoteCommandOutputDecoder::default();
             while let Some(event) = self.command_events.pop_front() {
-                if cancelled.load(Ordering::Acquire) {
+                if cancelled.is_cancelled() {
                     return Err(DeployError::cancelled_command());
                 }
                 match event {
@@ -1521,7 +1537,7 @@ mod transaction_tests {
     enum SharedWriteBehavior {
         Normal,
         FailAfterSiblingStarts(Arc<FailureProbe>),
-        CancelAfterSiblingStarts(Arc<FailureProbe>, Arc<AtomicBool>),
+        CancelAfterSiblingStarts(Arc<FailureProbe>, CancellationToken),
         StopWhenRequested(Arc<FailureProbe>),
         FailWhenStopRequested(Arc<FailureProbe>),
         BlockUntilTransportInterrupted(Arc<FailureProbe>),
@@ -1533,8 +1549,8 @@ mod transaction_tests {
         parallel_probe: Option<Arc<ParallelProbe>>,
         behavior: SharedWriteBehavior,
         entered_first_write: bool,
-        cancel_after_backup: Option<Arc<AtomicBool>>,
-        cancel_after_temp_root: Option<Arc<AtomicBool>>,
+        cancel_after_backup: Option<CancellationToken>,
+        cancel_after_temp_root: Option<CancellationToken>,
         expected_thread: Option<(thread::ThreadId, Arc<AtomicBool>)>,
         command_supported: bool,
     }
@@ -1562,12 +1578,12 @@ mod transaction_tests {
             remote
         }
 
-        fn cancel_after_backup(mut self, cancelled: Arc<AtomicBool>) -> Self {
+        fn cancel_after_backup(mut self, cancelled: CancellationToken) -> Self {
             self.cancel_after_backup = Some(cancelled);
             self
         }
 
-        fn cancel_after_temp_root(mut self, cancelled: Arc<AtomicBool>) -> Self {
+        fn cancel_after_temp_root(mut self, cancelled: CancellationToken) -> Self {
             self.cancel_after_temp_root = Some(cancelled);
             self
         }
@@ -1576,7 +1592,7 @@ mod transaction_tests {
             if self
                 .cancel_after_temp_root
                 .as_ref()
-                .is_some_and(|cancelled| cancelled.load(Ordering::Acquire))
+                .is_some_and(|cancelled| cancelled.is_cancelled())
             {
                 return Err(DeployError::failed("transport interrupted"));
             }
@@ -1622,7 +1638,7 @@ mod transaction_tests {
             drop(nodes);
             if path.contains(".__lazycat_tmp_") {
                 if let Some(cancelled) = &self.cancel_after_temp_root {
-                    cancelled.store(true, Ordering::Release);
+                    cancelled.cancel();
                 }
             }
             Ok(())
@@ -1661,11 +1677,11 @@ mod transaction_tests {
             &mut self,
             remote_path: &str,
             local_path: &Path,
-            cancelled: &AtomicBool,
+            cancelled: &CancellationToken,
             progress: &mut dyn FnMut(u64),
         ) -> Result<(), DeployError> {
             self.ensure_transport_available()?;
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return Err(DeployError::cancelled());
             }
             if let Some((expected, observed)) = &self.expected_thread {
@@ -1678,16 +1694,16 @@ mod transaction_tests {
                     }
                     return Err(DeployError::failed("injected upload failure"));
                 }
-                SharedWriteBehavior::CancelAfterSiblingStarts(probe, user_cancelled) => {
+                SharedWriteBehavior::CancelAfterSiblingStarts(probe, cancelled) => {
                     while !probe.sibling_started.load(Ordering::Acquire) {
                         thread::yield_now();
                     }
-                    user_cancelled.store(true, Ordering::Release);
+                    cancelled.cancel();
                     return Err(DeployError::cancelled());
                 }
                 SharedWriteBehavior::StopWhenRequested(probe) => {
                     probe.sibling_started.store(true, Ordering::Release);
-                    while !cancelled.load(Ordering::Acquire) {
+                    while !cancelled.is_cancelled() {
                         thread::yield_now();
                     }
                     probe.sibling_stopped.store(true, Ordering::Release);
@@ -1695,7 +1711,7 @@ mod transaction_tests {
                 }
                 SharedWriteBehavior::FailWhenStopRequested(probe) => {
                     probe.sibling_started.store(true, Ordering::Release);
-                    while !cancelled.load(Ordering::Acquire) {
+                    while !cancelled.is_cancelled() {
                         thread::yield_now();
                     }
                     probe.sibling_stopped.store(true, Ordering::Release);
@@ -1738,10 +1754,10 @@ mod transaction_tests {
             &mut self,
             archive_path: &str,
             destination: &str,
-            cancelled: &AtomicBool,
+            cancelled: &CancellationToken,
         ) -> Result<(), DeployError> {
             self.ensure_transport_available()?;
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return Err(DeployError::cancelled_extraction());
             }
             let mut nodes = self.nodes.lock().unwrap();
@@ -1777,7 +1793,7 @@ mod transaction_tests {
             drop(nodes);
             if target.contains(".__lazycat_backup_") {
                 if let Some(cancelled) = &self.cancel_after_backup {
-                    cancelled.store(true, Ordering::Release);
+                    cancelled.cancel();
                 }
             }
             Ok(())
@@ -1802,10 +1818,10 @@ mod transaction_tests {
         fn execute_command(
             &mut self,
             _command: &str,
-            cancelled: &AtomicBool,
+            cancelled: &CancellationToken,
             _output: &mut dyn FnMut(&str, String),
         ) -> Result<RemoteCommandResult, DeployError> {
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return Err(DeployError::cancelled_command());
             }
             if !self.command_supported {
@@ -1940,7 +1956,7 @@ mod transaction_tests {
         let result = remote
             .execute_command(
                 "./deploy.sh",
-                &AtomicBool::new(false),
+                &CancellationToken::new(),
                 &mut |stream, line| {
                     lines.push((stream.to_string(), line));
                 },
@@ -1972,7 +1988,7 @@ mod transaction_tests {
         remote
             .execute_command(
                 "deploy",
-                &AtomicBool::new(false),
+                &CancellationToken::new(),
                 &mut |stream: &str, line| {
                     lines.push((stream.to_string(), line));
                 },
@@ -1996,7 +2012,7 @@ mod transaction_tests {
         );
 
         let error = remote
-            .execute_command("deploy", &AtomicBool::new(false), &mut |_, _| {})
+            .execute_command("deploy", &CancellationToken::new(), &mut |_, _| {})
             .unwrap_err();
 
         assert!(error.message.contains("读取上传后命令输出失败：boom"));
@@ -2006,7 +2022,7 @@ mod transaction_tests {
     #[test]
     fn remote_command_cancelled_before_start_is_cancelled_error() {
         let mut remote = FakeRemoteFs::command_remote(0, vec![("stdout", b"ready\n".to_vec())]);
-        let cancelled = AtomicBool::new(true);
+        let cancelled = cancelled_token();
 
         let error = remote
             .execute_command("deploy", &cancelled, &mut |_, _| {})
@@ -2055,7 +2071,7 @@ mod transaction_tests {
         let plan = super::DeploymentPlan::new(request).unwrap();
         let mut remote = FakeRemoteFs::with_existing_release();
 
-        plan.prepare_remote(&mut remote, &AtomicBool::new(false))
+        plan.prepare_remote(&mut remote, &CancellationToken::new())
             .unwrap();
         drop(root);
 
@@ -2099,7 +2115,7 @@ mod transaction_tests {
         let plan = super::DeploymentPlan::new(request).unwrap();
         let mut remote = FakeRemoteFs::base();
 
-        plan.prepare_remote(&mut remote, &AtomicBool::new(false))
+        plan.prepare_remote(&mut remote, &CancellationToken::new())
             .unwrap();
 
         assert!(remote.exists("/srv/app/empty-web.__lazycat_tmp_run-empty"));
@@ -2114,7 +2130,8 @@ mod transaction_tests {
             .nodes
             .insert(temp_path.into(), Node::File(b"other-run".to_vec()));
 
-        let error = deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap_err();
+        let error =
+            deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.message.contains("临时或备份路径已存在"));
@@ -2126,7 +2143,7 @@ mod transaction_tests {
         let (root, request) = two_target_request();
         let mut remote = FakeRemoteFs::with_existing_release();
 
-        let error = deploy(&mut remote, &request, &AtomicBool::new(true), |_, _| {}).unwrap_err();
+        let error = deploy(&mut remote, &request, &cancelled_token(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.cancelled);
@@ -2137,11 +2154,11 @@ mod transaction_tests {
     #[test]
     fn cancellation_during_prepare_cleans_only_the_created_temp_root() {
         let (root, request) = two_target_request();
-        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
         let mut remote = FakeRemoteFs::with_existing_release();
-        remote.cancel_after_create_dirs(1, Arc::clone(&cancelled));
+        remote.cancel_after_create_dirs(1, cancelled.clone());
 
-        let error = deploy(&mut remote, &request, cancelled.as_ref(), |_, _| {}).unwrap_err();
+        let error = deploy(&mut remote, &request, &cancelled, |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.cancelled);
@@ -2163,7 +2180,8 @@ mod transaction_tests {
         let (root, mut request) = two_target_request();
         request.run_id = "../escape".into();
         let mut remote = FakeRemoteFs::with_existing_release();
-        let error = deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap_err();
+        let error =
+            deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.message.contains("runId"));
@@ -2176,7 +2194,8 @@ mod transaction_tests {
         let (root, mut request) = two_target_request();
         request.targets[0].remote_path = "/srv/app/web/".into();
         let mut remote = FakeRemoteFs::with_existing_release();
-        let error = deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap_err();
+        let error =
+            deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.message.contains("规范的 Linux 绝对路径"));
@@ -2189,7 +2208,8 @@ mod transaction_tests {
         let (root, mut request) = two_target_request();
         request.targets[0].remote_path = "/srv/app".into();
         let mut remote = FakeRemoteFs::with_existing_release();
-        let error = deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap_err();
+        let error =
+            deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.message.contains("不能互相包含"));
@@ -2202,7 +2222,7 @@ mod transaction_tests {
     fn deployment_replaces_targets_without_mixing_old_files() {
         let (root, request) = two_target_request();
         let mut remote = FakeRemoteFs::with_existing_release();
-        deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap();
+        deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap();
         drop(root);
 
         assert!(!remote.exists("/srv/app/web/old.js"));
@@ -2222,7 +2242,8 @@ mod transaction_tests {
         let mut remote = FakeRemoteFs::with_existing_release();
         remote.reported_archive_size_delta = 1;
 
-        let error = deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap_err();
+        let error =
+            deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.message.contains("传输包大小校验失败"));
@@ -2239,7 +2260,8 @@ mod transaction_tests {
         let mut remote = FakeRemoteFs::with_existing_release();
         remote.fail_extract = true;
 
-        let error = deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap_err();
+        let error =
+            deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.message.contains("injected extraction failure"));
@@ -2256,7 +2278,8 @@ mod transaction_tests {
         let mut remote = FakeRemoteFs::with_existing_release();
         remote.cancel_during_extract = true;
 
-        let error = deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap_err();
+        let error =
+            deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.cancelled);
@@ -2275,7 +2298,8 @@ mod transaction_tests {
         remote.fail_remove_tree(archive_path);
         remote.fail_remove_tree(archive_path);
 
-        let error = deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap_err();
+        let error =
+            deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.message.contains("清理远端前端传输包失败"));
@@ -2294,7 +2318,8 @@ mod transaction_tests {
         let mut remote = FakeRemoteFs::with_existing_release();
         remote.fail_remove_tree(backup_path);
 
-        let error = deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap_err();
+        let error =
+            deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.committed);
@@ -2311,7 +2336,7 @@ mod transaction_tests {
         deploy(
             &mut remote,
             &request,
-            &AtomicBool::new(false),
+            &CancellationToken::new(),
             |bytes, path| progress.push((bytes, path.to_string())),
         )
         .unwrap();
@@ -2336,7 +2361,8 @@ mod transaction_tests {
         let (root, request) = two_target_request();
         let mut remote = FakeRemoteFs::with_existing_release();
         remote.fail_rename_to("/srv/app/app.jar");
-        let error = deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap_err();
+        let error =
+            deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.message.contains("远端提交失败"));
@@ -2350,7 +2376,8 @@ mod transaction_tests {
         let mut remote = FakeRemoteFs::with_existing_release();
         remote.fail_rename_to("/srv/app/app.jar");
         remote.fail_rename_to("/srv/app/web");
-        let error = deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap_err();
+        let error =
+            deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.message.contains("回滚失败"));
@@ -2365,7 +2392,8 @@ mod transaction_tests {
         let (root, request) = two_target_request();
         let mut remote = FakeRemoteFs::with_existing_release();
         remote.cancel_during_write = true;
-        let error = deploy(&mut remote, &request, &AtomicBool::new(false), |_, _| {}).unwrap_err();
+        let error =
+            deploy(&mut remote, &request, &CancellationToken::new(), |_, _| {}).unwrap_err();
         drop(root);
 
         assert!(error.cancelled);
@@ -2393,8 +2421,8 @@ mod transaction_tests {
         super::deploy_parallel(
             remotes,
             super::DeploymentPlan::new(request).unwrap(),
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            CancellationToken::new(),
             Arc::new(|_, _| {}),
             Arc::new(|_| {}),
             Arc::new(|| {}),
@@ -2427,8 +2455,8 @@ mod transaction_tests {
         let mut success = super::deploy_parallel(
             remotes,
             super::DeploymentPlan::new(request).unwrap(),
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            CancellationToken::new(),
             Arc::new(|_, _| {}),
             Arc::new(|_| {}),
             Arc::new(|| {}),
@@ -2441,7 +2469,7 @@ mod transaction_tests {
         assert_eq!(shared_read(&nodes, "/srv/app/app.jar"), b"new-jar");
         let result = success
             .control
-            .execute_command("true", &AtomicBool::new(false), &mut |_, _| {})
+            .execute_command("true", &CancellationToken::new(), &mut |_, _| {})
             .unwrap();
         assert_eq!(result.exit_code, 0);
     }
@@ -2457,8 +2485,8 @@ mod transaction_tests {
         let mut success = super::deploy_parallel(
             vec![Box::new(remote)],
             super::DeploymentPlan::new(request).unwrap(),
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            CancellationToken::new(),
             Arc::new(|_, _| {}),
             Arc::new(|_| {}),
             Arc::new(|| {}),
@@ -2472,7 +2500,7 @@ mod transaction_tests {
         assert_eq!(warning.recovery_paths, vec![backup_path.to_string()]);
         let result = success
             .control
-            .execute_command("true", &AtomicBool::new(false), &mut |_, _| {})
+            .execute_command("true", &CancellationToken::new(), &mut |_, _| {})
             .unwrap();
         assert_eq!(result.exit_code, 0);
     }
@@ -2481,7 +2509,8 @@ mod transaction_tests {
         let (root, request) = two_target_request();
         let nodes = shared_existing_release();
         let probe = Arc::new(FailureProbe::default());
-        let stop_requested = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
+        let upload_stop = CancellationToken::new();
         let recovery_nodes = Arc::clone(&nodes);
         let remotes = vec![
             Box::new(SharedFakeRemoteFs::new(
@@ -2497,8 +2526,8 @@ mod transaction_tests {
         let error = super::deploy_parallel(
             remotes,
             super::DeploymentPlan::new(request).unwrap(),
-            Arc::new(AtomicBool::new(false)),
-            Arc::clone(&stop_requested),
+            cancelled.clone(),
+            upload_stop.clone(),
             Arc::new(|_, _| {}),
             Arc::new(|_| {}),
             Arc::new(|| {}),
@@ -2513,7 +2542,9 @@ mod transaction_tests {
         drop(root);
 
         assert!(error.message.contains("injected upload failure"));
-        assert!(stop_requested.load(Ordering::Acquire));
+        // 目标失败只置位上传停止闸门，绝不置位中止请求（两者是不同事实）。
+        assert!(upload_stop.is_cancelled());
+        assert!(!cancelled.is_cancelled());
         assert!(probe.sibling_stopped.load(Ordering::Acquire));
         assert_eq!(shared_read(&nodes, "/srv/app/web/old.js"), b"old");
         assert_eq!(shared_read(&nodes, "/srv/app/app.jar"), b"old-jar");
@@ -2540,8 +2571,8 @@ mod transaction_tests {
         let error = super::deploy_parallel(
             remotes,
             super::DeploymentPlan::new(request).unwrap(),
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            CancellationToken::new(),
             Arc::new(|_, _| {}),
             Arc::new(|_| {}),
             Arc::new(|| {}),
@@ -2582,8 +2613,8 @@ mod transaction_tests {
         let error = super::deploy_parallel(
             remotes,
             super::DeploymentPlan::new(request).unwrap(),
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            CancellationToken::new(),
             Arc::new(|_, _| {}),
             Arc::new(|_| {}),
             Arc::new(move || {
@@ -2616,16 +2647,16 @@ mod transaction_tests {
         let (root, request) = two_target_request();
         let nodes = shared_existing_release();
         let probe = Arc::new(FailureProbe::default());
-        let user_cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
         let recovery_nodes = Arc::clone(&nodes);
-        let recovery_used = Arc::new(AtomicBool::new(false));
+        let recovery_used = Arc::new(CancellationToken::new());
         let recovery_used_for_closure = Arc::clone(&recovery_used);
         let remotes = vec![
             Box::new(SharedFakeRemoteFs::new(
                 Arc::clone(&nodes),
                 SharedWriteBehavior::CancelAfterSiblingStarts(
                     Arc::clone(&probe),
-                    Arc::clone(&user_cancelled),
+                    cancelled.clone(),
                 ),
             )) as Box<dyn RemoteFs>,
             Box::new(SharedFakeRemoteFs::new(
@@ -2637,13 +2668,13 @@ mod transaction_tests {
         let error = super::deploy_parallel(
             remotes,
             super::DeploymentPlan::new(request).unwrap(),
-            Arc::clone(&user_cancelled),
-            user_cancelled,
+            cancelled.clone(),
+            cancelled,
             Arc::new(|_, _| {}),
             Arc::new(|_| {}),
             Arc::new(|| {}),
             Arc::new(move || {
-                recovery_used_for_closure.store(true, Ordering::Release);
+                recovery_used_for_closure.cancel();
                 Ok(Box::new(SharedFakeRemoteFs::new(
                     Arc::clone(&recovery_nodes),
                     SharedWriteBehavior::Normal,
@@ -2654,7 +2685,7 @@ mod transaction_tests {
         drop(root);
 
         assert!(error.cancelled);
-        assert!(recovery_used.load(Ordering::Acquire));
+        assert!(recovery_used.is_cancelled());
         assert!(probe.sibling_stopped.load(Ordering::Acquire));
         assert_eq!(shared_read(&nodes, "/srv/app/web/old.js"), b"old");
         assert_eq!(shared_read(&nodes, "/srv/app/app.jar"), b"old-jar");
@@ -2665,12 +2696,12 @@ mod transaction_tests {
     fn parallel_prepare_cancellation_uses_recovery_session_when_control_transport_is_closed() {
         let (root, request) = two_target_request();
         let nodes = shared_existing_release();
-        let user_cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
         let recovery_nodes = Arc::clone(&nodes);
-        let recovery_used = Arc::new(AtomicBool::new(false));
+        let recovery_used = Arc::new(CancellationToken::new());
         let recovery_used_for_closure = Arc::clone(&recovery_used);
         let control = SharedFakeRemoteFs::new(Arc::clone(&nodes), SharedWriteBehavior::Normal)
-            .cancel_after_temp_root(Arc::clone(&user_cancelled));
+            .cancel_after_temp_root(cancelled.clone());
 
         let error = super::deploy_parallel(
             vec![
@@ -2681,13 +2712,13 @@ mod transaction_tests {
                 )) as Box<dyn RemoteFs>,
             ],
             super::DeploymentPlan::new(request).unwrap(),
-            user_cancelled,
-            Arc::new(AtomicBool::new(false)),
+            cancelled,
+            CancellationToken::new(),
             Arc::new(|_, _| {}),
             Arc::new(|_| {}),
             Arc::new(|| {}),
             Arc::new(move || {
-                recovery_used_for_closure.store(true, Ordering::Release);
+                recovery_used_for_closure.cancel();
                 Ok(Box::new(SharedFakeRemoteFs::new(
                     Arc::clone(&recovery_nodes),
                     SharedWriteBehavior::Normal,
@@ -2698,7 +2729,7 @@ mod transaction_tests {
         drop(root);
 
         assert!(error.cancelled);
-        assert!(recovery_used.load(Ordering::Acquire));
+        assert!(recovery_used.is_cancelled());
         assert_eq!(shared_read(&nodes, "/srv/app/web/old.js"), b"old");
         assert_eq!(shared_read(&nodes, "/srv/app/app.jar"), b"old-jar");
         assert!(!nodes
@@ -2727,8 +2758,8 @@ mod transaction_tests {
         let error = super::deploy_parallel(
             remotes,
             super::DeploymentPlan::new(request).unwrap(),
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            CancellationToken::new(),
             Arc::new(|_, _| {}),
             Arc::new(|_| {}),
             Arc::new(|| {}),
@@ -2760,8 +2791,8 @@ mod transaction_tests {
         super::deploy_parallel(
             vec![Box::new(remote)],
             super::DeploymentPlan::new(request).unwrap(),
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            CancellationToken::new(),
             Arc::new(|_, _| {}),
             Arc::new(|_| {}),
             Arc::new(|| {}),
@@ -2779,15 +2810,15 @@ mod transaction_tests {
         let (root, mut request) = two_target_request();
         request.targets.remove(0);
         let nodes = shared_existing_release();
-        let user_cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
         let remote = SharedFakeRemoteFs::new(Arc::clone(&nodes), SharedWriteBehavior::Normal)
-            .cancel_after_backup(Arc::clone(&user_cancelled));
+            .cancel_after_backup(cancelled.clone());
 
         let error = super::deploy_parallel(
             vec![Box::new(remote)],
             super::DeploymentPlan::new(request).unwrap(),
-            user_cancelled,
-            Arc::new(AtomicBool::new(false)),
+            cancelled,
+            CancellationToken::new(),
             Arc::new(|_, _| {}),
             Arc::new(|_| {}),
             Arc::new(|| {}),

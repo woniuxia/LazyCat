@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::Emitter;
+use tokio_util::sync::CancellationToken;
 
 use super::release_package_archive::{
     archive_backend_artifact, archive_frontend_artifact, resolve_artifact_path,
@@ -142,12 +143,12 @@ fn run_powershell(
     cwd: &Path,
     command: &str,
     success_keyword: Option<&str>,
-    cancelled: Arc<AtomicBool>,
+    cancelled: CancellationToken,
     pid_slot: Arc<Mutex<Option<u32>>>,
     emit: Arc<dyn Fn(&'static str, String) + Send + Sync>,
 ) -> Result<CommandOutcome, CommandError> {
     let mut pid_guard = pid_slot.lock().unwrap();
-    if cancelled.load(Ordering::Acquire) {
+    if cancelled.is_cancelled() {
         return Err(CommandError::Cancelled);
     }
     let child = Command::new("powershell.exe")
@@ -159,7 +160,7 @@ fn run_powershell(
         .spawn();
     let mut child = match child {
         Ok(child) => child,
-        Err(_error) if cancelled.load(Ordering::Acquire) => return Err(CommandError::Cancelled),
+        Err(_error) if cancelled.is_cancelled() => return Err(CommandError::Cancelled),
         Err(error) => {
             return Err(CommandError::Spawn(format!(
                 "启动 PowerShell 失败：{error}"
@@ -186,7 +187,7 @@ fn run_powershell(
         Arc::clone(&success_keyword_matched),
     );
     let status = loop {
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             let _ = terminate_process_tree(child.id());
             let _ = child.wait();
             let _ = stdout.join();
@@ -203,7 +204,7 @@ fn run_powershell(
                 let _ = stdout.join();
                 let _ = stderr.join();
                 *pid_slot.lock().unwrap() = None;
-                if cancelled.load(Ordering::Acquire) {
+                if cancelled.is_cancelled() {
                     return Err(CommandError::Cancelled);
                 }
                 return Err(CommandError::Wait(format!("等待 PowerShell 失败：{error}")));
@@ -213,7 +214,7 @@ fn run_powershell(
     let stdout_result = join_reader(stdout, "stdout");
     let stderr_result = join_reader(stderr, "stderr");
     *pid_slot.lock().unwrap() = None;
-    if cancelled.load(Ordering::Acquire) {
+    if cancelled.is_cancelled() {
         return Err(CommandError::Cancelled);
     }
     stdout_result?;
@@ -232,7 +233,7 @@ fn run_powershell(
     _cwd: &Path,
     _command: &str,
     _success_keyword: Option<&str>,
-    _cancelled: Arc<AtomicBool>,
+    _cancelled: CancellationToken,
     _pid_slot: Arc<Mutex<Option<u32>>>,
     _emit: Arc<dyn Fn(&'static str, String) + Send + Sync>,
 ) -> Result<CommandOutcome, CommandError> {
@@ -299,11 +300,11 @@ impl ProcessSlots {
 
 struct ActiveRun {
     run_id: String,
-    cancelled: Arc<AtomicBool>,
-    upload_stop: Arc<AtomicBool>,
+    cancelled: CancellationToken,
+    upload_stop: CancellationToken,
     process_slots: ProcessSlots,
     ssh_sockets: Arc<SshSocketRegistry>,
-    finished: Arc<AtomicBool>,
+    finished: CancellationToken,
     claim_lock: Arc<Mutex<()>>,
 }
 
@@ -873,11 +874,11 @@ fn run_command_phase(
     cwd: &Path,
     command: &str,
     success_keyword: Option<&str>,
-    cancelled: Arc<AtomicBool>,
+    cancelled: CancellationToken,
     pid: Arc<Mutex<Option<u32>>>,
     sink: Arc<dyn EventSink>,
 ) -> Result<CommandOutcome, PipelineError> {
-    if cancelled.load(Ordering::Acquire) {
+    if cancelled.is_cancelled() {
         return Err(PipelineError::Cancelled { phase });
     }
     emit_status(sink.as_ref(), identity, "running", phase, None, None);
@@ -956,7 +957,7 @@ fn run_target(
     target: ReleaseTarget,
     identity: &RunIdentity,
     project: &ReleasePackageEnvironmentConfig,
-    cancelled: Arc<AtomicBool>,
+    cancelled: CancellationToken,
     pid: Arc<Mutex<Option<u32>>>,
     sink: Arc<dyn EventSink>,
 ) -> Result<BuiltTarget, PipelineError> {
@@ -1485,7 +1486,7 @@ fn run_post_upload_commands(
     mut summary: PipelineSummary,
     mut commands: Vec<CommandSnapshot>,
     mut control: Box<dyn RemoteFs>,
-    cancelled: Arc<AtomicBool>,
+    cancelled: CancellationToken,
     command_timeout: Duration,
     sink: Arc<dyn EventSink>,
 ) -> PipelineSummary {
@@ -1512,7 +1513,7 @@ fn run_post_upload_commands(
     let mut failed = Vec::new();
 
     for (index, snapshot) in commands.iter().enumerate() {
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             let message = "服务器文件已上传，上传后命令未全部完成，已按用户请求取消";
             emit_cancelled_command_statuses(sink.as_ref(), identity, &commands[index..], message);
             summary.status = "cancelled";
@@ -1535,7 +1536,7 @@ fn run_post_upload_commands(
         let prefix = format!("[{label}命令]");
         let result = control.execute_command_with_timeout(
             &snapshot.command,
-            cancelled.as_ref(),
+            &cancelled,
             command_timeout,
             &mut move |stream, line| {
                 event_sink.log(LogEvent {
@@ -1550,7 +1551,7 @@ fn run_post_upload_commands(
             },
         );
 
-        if cancelled.load(Ordering::Acquire) || matches!(&result, Err(error) if error.cancelled) {
+        if cancelled.is_cancelled() || matches!(&result, Err(error) if error.cancelled) {
             let message = "服务器文件已上传，上传后命令未全部完成，已按用户请求取消";
             emit_cancelled_command_statuses(sink.as_ref(), identity, &commands[index..], message);
             summary.status = "cancelled";
@@ -1622,15 +1623,15 @@ fn run_post_upload_commands(
 
 const HEALTH_CHECK_RETRY_INTERVAL: Duration = Duration::from_secs(10);
 
-fn wait_for_health_check_retry(cancelled: &AtomicBool) -> bool {
+fn wait_for_health_check_retry(cancelled: &CancellationToken) -> bool {
     let deadline = Instant::now() + HEALTH_CHECK_RETRY_INTERVAL;
     while Instant::now() < deadline {
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             return false;
         }
         thread::sleep(Duration::from_millis(100));
     }
-    !cancelled.load(Ordering::Acquire)
+    !cancelled.is_cancelled()
 }
 
 fn probe_health_check(url: &str) -> Result<u16, String> {
@@ -1661,14 +1662,14 @@ fn run_health_check_with<P, W>(
     mut summary: PipelineSummary,
     url: &str,
     max_retries: u32,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     sink: &dyn EventSink,
     mut probe: P,
     mut wait: W,
 ) -> PipelineSummary
 where
     P: FnMut(&str) -> Result<u16, String>,
-    W: FnMut(&AtomicBool) -> bool,
+    W: FnMut(&CancellationToken) -> bool,
 {
     if !summary.remote_committed || summary.status != "succeeded" {
         return summary;
@@ -1685,7 +1686,7 @@ where
     );
     let mut last_error = String::new();
     for attempt in 1..=attempts {
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             summary.status = "cancelled";
             summary.error = Some("服务器文件已部署，健康检查已按用户请求取消".into());
             return summary;
@@ -1735,7 +1736,7 @@ fn run_health_check(
     identity: &RunIdentity,
     summary: PipelineSummary,
     project: &ReleasePackageEnvironmentConfig,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     sink: &dyn EventSink,
 ) -> PipelineSummary {
     if !project.health_check_enabled {
@@ -1746,7 +1747,7 @@ fn run_health_check(
         summary,
         &project.health_check_url,
         project.health_check_max_retries,
-        cancelled,
+        &cancelled,
         sink,
         probe_health_check,
         wait_for_health_check_retry,
@@ -1862,8 +1863,8 @@ fn run_deployment_phase(
     project: &ReleasePackageEnvironmentConfig,
     summary: PipelineSummary,
     authorization: DeployAuthorization,
-    cancelled: Arc<AtomicBool>,
-    upload_stop: Arc<AtomicBool>,
+    cancelled: CancellationToken,
+    upload_stop: CancellationToken,
     ssh_sockets: &Arc<SshSocketRegistry>,
     sink: Arc<dyn EventSink>,
     remote_log_sink: Arc<dyn RemoteLogSink>,
@@ -1889,20 +1890,14 @@ fn run_deployment_phase(
         commands,
         Duration::from_secs(u64::from(project.post_upload_command_timeout_seconds)),
         authorization.consumed,
-        Arc::clone(&cancelled),
+        cancelled.clone(),
         upload_stop,
         ssh_sockets,
         Arc::clone(&sink),
         Arc::clone(&remote_log_sink),
         &project.backend_log_path,
     );
-    run_health_check(
-        identity,
-        summary,
-        project,
-        cancelled.as_ref(),
-        sink.as_ref(),
-    )
+    run_health_check(identity, summary, project, &cancelled, sink.as_ref())
 }
 
 /// 判断本次部署是否包含后端目标且后端已提交。
@@ -1921,15 +1916,15 @@ fn execute_deployment_request(
     commands: Vec<CommandSnapshot>,
     command_timeout: Duration,
     consumed: ConsumedPreflight,
-    cancelled: Arc<AtomicBool>,
-    upload_stop: Arc<AtomicBool>,
+    cancelled: CancellationToken,
+    upload_stop: CancellationToken,
     ssh_sockets: &Arc<SshSocketRegistry>,
     sink: Arc<dyn EventSink>,
     remote_log_sink: Arc<dyn RemoteLogSink>,
     backend_log_path: &str,
 ) -> PipelineSummary {
     if let Err(error) =
-        prepare_frontend_transfers(identity, &mut request, cancelled.as_ref(), sink.as_ref())
+        prepare_frontend_transfers(identity, &mut request, &cancelled, sink.as_ref())
     {
         ssh_sockets.clear();
         return preserve_retry_commands(combine_package_and_deploy(summary, Err(error)), commands);
@@ -2016,7 +2011,7 @@ fn execute_deployment_request(
         deploy_parallel(
             remotes,
             plan,
-            Arc::clone(&cancelled),
+            cancelled.clone(),
             upload_stop,
             progress,
             event,
@@ -2067,13 +2062,13 @@ fn execute_deployment_request(
                 summary,
                 commands,
                 control,
-                Arc::clone(&cancelled),
+                cancelled.clone(),
                 command_timeout,
                 Arc::clone(&sink),
             );
         }
     }
-    if summary.status == "upload_succeeded_command_failed" && !cancelled.load(Ordering::Acquire) {
+    if summary.status == "upload_succeeded_command_failed" && !cancelled.is_cancelled() {
         if let Err(error) = issue_command_retry(
             binding.environment_id,
             &identity.run_id,
@@ -2092,7 +2087,7 @@ fn execute_deployment_request(
 fn prepare_frontend_transfers(
     identity: &RunIdentity,
     request: &mut DeploymentRequest,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     sink: &dyn EventSink,
 ) -> Result<(), DeployError> {
     for target in &mut request.targets {
@@ -2143,8 +2138,8 @@ fn run_retry_deployment_phase(
     project: &ReleasePackageEnvironmentConfig,
     retry: RetryJob,
     authorization: DeployAuthorization,
-    cancelled: Arc<AtomicBool>,
-    upload_stop: Arc<AtomicBool>,
+    cancelled: CancellationToken,
+    upload_stop: CancellationToken,
     ssh_sockets: &Arc<SshSocketRegistry>,
     sink: Arc<dyn EventSink>,
     remote_log_sink: Arc<dyn RemoteLogSink>,
@@ -2177,27 +2172,21 @@ fn run_retry_deployment_phase(
         commands,
         Duration::from_secs(u64::from(project.post_upload_command_timeout_seconds)),
         authorization.consumed,
-        Arc::clone(&cancelled),
+        cancelled.clone(),
         upload_stop,
         ssh_sockets,
         Arc::clone(&sink),
         Arc::clone(&remote_log_sink),
         &project.backend_log_path,
     );
-    run_health_check(
-        identity,
-        summary,
-        project,
-        cancelled.as_ref(),
-        sink.as_ref(),
-    )
+    run_health_check(identity, summary, project, &cancelled, sink.as_ref())
 }
 
 fn run_build_pipeline(
     identity: &RunIdentity,
     project: ReleasePackageEnvironmentConfig,
     targets: Vec<ReleaseTarget>,
-    cancelled: Arc<AtomicBool>,
+    cancelled: CancellationToken,
     process_slots: ProcessSlots,
     sink: Arc<dyn EventSink>,
 ) -> Result<BuildSummary, PipelineError> {
@@ -2242,7 +2231,7 @@ fn run_build_pipeline(
             }
         }
     }
-    if cancelled.load(Ordering::Acquire) {
+    if cancelled.is_cancelled() {
         return Err(PipelineError::Cancelled { phase: "overall" });
     }
     let success_count = built_targets.len();
@@ -2314,7 +2303,7 @@ fn run_local_archive_pipeline(
     output_root: PathBuf,
     folder_name: String,
     overwrite_existing: bool,
-    cancelled: Arc<AtomicBool>,
+    cancelled: CancellationToken,
     sink: Arc<dyn EventSink>,
 ) -> Result<PipelineSummary, PipelineError> {
     run_local_archive_pipeline_with_commit(
@@ -2335,14 +2324,14 @@ fn run_local_archive_pipeline_with_commit<C>(
     output_root: PathBuf,
     folder_name: String,
     overwrite_existing: bool,
-    cancelled: Arc<AtomicBool>,
+    cancelled: CancellationToken,
     sink: Arc<dyn EventSink>,
     commit_archive: C,
 ) -> Result<PipelineSummary, PipelineError>
 where
-    C: FnOnce(&mut ArchiveSession, &AtomicBool) -> Result<PathBuf, ArchiveError>,
+    C: FnOnce(&mut ArchiveSession, &CancellationToken) -> Result<PathBuf, ArchiveError>,
 {
-    if cancelled.load(Ordering::Acquire) {
+    if cancelled.is_cancelled() {
         for target in &summary.built_targets {
             emit_local_archive_target_status(
                 sink.as_ref(),
@@ -2407,7 +2396,7 @@ where
         &folder_name,
         &identity.run_id,
         overwrite_existing,
-        cancelled.as_ref(),
+        &cancelled,
     ) {
         Ok(archive) => archive,
         Err(error) => {
@@ -2442,15 +2431,12 @@ where
                 &built_target.source_path,
                 &built_target.artifact_mode,
                 &staging_path,
-                cancelled.as_ref(),
+                &cancelled,
                 emit,
             ),
-            ReleaseTarget::Backend => archive_backend_artifact(
-                &built_target.source_path,
-                &staging_path,
-                cancelled.as_ref(),
-                emit,
-            ),
+            ReleaseTarget::Backend => {
+                archive_backend_artifact(&built_target.source_path, &staging_path, &cancelled, emit)
+            }
         };
         match archive_result {
             Ok(archive_entry_name) => archived_targets.push(ArchivedTarget {
@@ -2487,7 +2473,7 @@ where
             }
         }
     }
-    if cancelled.load(Ordering::Acquire) {
+    if cancelled.is_cancelled() {
         for target in &archived_targets {
             emit_local_archive_target_status(
                 sink.as_ref(),
@@ -2515,7 +2501,7 @@ where
             failed_commands: Vec::new(),
         });
     }
-    let (archive_path, cleanup_warning) = match commit_archive(&mut archive, cancelled.as_ref()) {
+    let (archive_path, cleanup_warning) = match commit_archive(&mut archive, &cancelled) {
         Ok(path) => (path, None),
         Err(ArchiveError::CommittedWithWarning {
             final_path,
@@ -2526,7 +2512,7 @@ where
             if let Err(warning) = archive.cleanup_staging() {
                 errors.push(warning);
             }
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 for target in &archived_targets {
                     emit_local_archive_target_status(
                         sink.as_ref(),
@@ -2580,9 +2566,9 @@ where
 
 fn claim_pipeline_result(
     result: Result<PipelineSummary, PipelineError>,
-    cancelled: &AtomicBool,
-    finished: &AtomicBool,
-    cancel_won: &AtomicBool,
+    cancelled: &CancellationToken,
+    finished: &CancellationToken,
+    cancel_won: &CancellationToken,
     claim_lock: &Mutex<()>,
 ) -> Result<PipelineSummary, PipelineError> {
     let _guard = claim_lock.lock().unwrap();
@@ -2592,8 +2578,8 @@ fn claim_pipeline_result(
         &result,
         Ok(summary) if summary.status == "cancelled" && summary.error.is_some()
     );
-    let result = if cancelled.load(Ordering::Acquire) && !committed {
-        cancel_won.store(true, Ordering::Release);
+    let result = if cancelled.is_cancelled() && !committed {
+        cancel_won.cancel();
         if cancelled_summary {
             result
         } else {
@@ -2602,17 +2588,17 @@ fn claim_pipeline_result(
     } else {
         result
     };
-    finished.store(true, Ordering::Release);
+    finished.cancel();
     result
 }
 
 fn request_cancel(active: &ActiveRun) -> bool {
     let _guard = active.claim_lock.lock().unwrap();
-    if active.finished.load(Ordering::Acquire) {
+    if active.finished.is_cancelled() {
         return false;
     }
-    active.cancelled.store(true, Ordering::Release);
-    active.upload_stop.store(true, Ordering::Release);
+    active.cancelled.cancel();
+    active.upload_stop.cancel();
     active.process_slots.terminate_all();
     active.ssh_sockets.shutdown_all();
     true
@@ -2626,12 +2612,12 @@ pub fn start(
     action_dispatch_id: Option<String>,
 ) -> Result<Value, String> {
     let run_id = uuid::Uuid::new_v4().to_string();
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let upload_stop = Arc::new(AtomicBool::new(false));
+    let cancelled = CancellationToken::new();
+    let upload_stop = CancellationToken::new();
     let process_slots = ProcessSlots::new();
     let ssh_sockets = Arc::new(SshSocketRegistry::new());
-    let finished = Arc::new(AtomicBool::new(false));
-    let cancel_won = Arc::new(AtomicBool::new(false));
+    let finished = CancellationToken::new();
+    let cancel_won = CancellationToken::new();
     let claim_lock = Arc::new(Mutex::new(()));
     {
         let mut active = active_run()
@@ -2760,12 +2746,12 @@ pub fn upload_retry(
     deploy_authorization: DeployAuthorization,
 ) -> Result<Value, String> {
     let run_id = uuid::Uuid::new_v4().to_string();
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let upload_stop = Arc::new(AtomicBool::new(false));
+    let cancelled = CancellationToken::new();
+    let upload_stop = CancellationToken::new();
     let process_slots = ProcessSlots::new();
     let ssh_sockets = Arc::new(SshSocketRegistry::new());
-    let finished = Arc::new(AtomicBool::new(false));
-    let cancel_won = Arc::new(AtomicBool::new(false));
+    let finished = CancellationToken::new();
+    let cancel_won = CancellationToken::new();
     let claim_lock = Arc::new(Mutex::new(()));
     {
         let mut active = active_run()
@@ -2857,11 +2843,11 @@ pub fn command_retry(
     let run_id = uuid::Uuid::new_v4().to_string();
     let project_id = project.project_id;
     let environment_id = project.id;
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let upload_stop = Arc::new(AtomicBool::new(false));
+    let cancelled = CancellationToken::new();
+    let upload_stop = CancellationToken::new();
     let ssh_sockets = Arc::new(SshSocketRegistry::new());
-    let finished = Arc::new(AtomicBool::new(false));
-    let cancel_won = Arc::new(AtomicBool::new(false));
+    let finished = CancellationToken::new();
+    let cancel_won = CancellationToken::new();
     let claim_lock = Arc::new(Mutex::new(()));
     let process_slots = ProcessSlots::new();
     let prepared = prepare_command_retry(retry_token, environment_id)?;
@@ -2977,7 +2963,7 @@ pub fn command_retry(
                     )),
                     sink.clone(),
                 ),
-                Err(error) if worker_cancelled.load(Ordering::Acquire) || error.cancelled => {
+                Err(error) if worker_cancelled.is_cancelled() || error.cancelled => {
                     PipelineSummary {
                         status: "cancelled",
                         archive_path: None,
@@ -3009,7 +2995,7 @@ pub fn command_retry(
                 &thread_identity,
                 summary,
                 &thread_project,
-                worker_cancelled.as_ref(),
+                &worker_cancelled,
                 sink.as_ref(),
             );
             if summary.status == "upload_succeeded_command_failed" {
@@ -3152,9 +3138,16 @@ fn wait_for_release_with(timeout: Duration, mut is_active: impl FnMut() -> bool)
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::Duration;
+
+    fn cancelled_token() -> CancellationToken {
+        let token = CancellationToken::new();
+        token.cancel();
+        token
+    }
 
     #[test]
     fn command_retry_claims_the_run_slot_before_atomic_token_consumption() {
@@ -3265,7 +3258,7 @@ mod tests {
             &std::env::temp_dir(),
             "Write-Output 'front-ok'; [Console]::Error.WriteLine('front-err'); exit 7",
             None,
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             Arc::new(Mutex::new(None)),
             Arc::new(move |stream, line| sink.lock().unwrap().push((stream.to_string(), line))),
         );
@@ -3277,7 +3270,7 @@ mod tests {
 
     #[test]
     fn powershell_process_tree_can_be_cancelled() {
-        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel = CancellationToken::new();
         let pid = Arc::new(Mutex::new(None));
         let handle = {
             let cancel = cancel.clone();
@@ -3294,7 +3287,7 @@ mod tests {
             })
         };
         thread::sleep(Duration::from_millis(500));
-        cancel.store(true, Ordering::Release);
+        cancel.cancel();
         if let Some(value) = *pid.lock().unwrap() {
             let _ = terminate_process_tree(value);
         }
@@ -3306,7 +3299,7 @@ mod tests {
 
     #[test]
     fn cancelled_before_spawn_does_not_try_to_start_process() {
-        let cancelled = Arc::new(AtomicBool::new(true));
+        let cancelled = cancelled_token();
         let pid = Arc::new(Mutex::new(None));
         let result = run_powershell(
             Path::new("Z:\\missing-cancelled-cwd"),
@@ -3335,6 +3328,12 @@ mod pipeline_tests {
     #[cfg(windows)]
     use std::fs;
     use std::sync::atomic::AtomicBool;
+
+    fn cancelled_token() -> CancellationToken {
+        let token = CancellationToken::new();
+        token.cancel();
+        token
+    }
 
     struct NoopRemoteLogSink;
 
@@ -3371,7 +3370,7 @@ mod pipeline_tests {
     struct CollectingSink {
         logs: Mutex<Vec<LogEvent>>,
         statuses: Mutex<Vec<StatusEvent>>,
-        cancel_on_archive: Option<Arc<AtomicBool>>,
+        cancel_on_archive: Option<CancellationToken>,
     }
 
     #[cfg(windows)]
@@ -3379,7 +3378,7 @@ mod pipeline_tests {
         fn log(&self, event: LogEvent) {
             if event.line == "正在归档前端产物" {
                 if let Some(cancelled) = &self.cancel_on_archive {
-                    cancelled.store(true, Ordering::Release);
+                    cancelled.cancel();
                 }
             }
             self.logs.lock().unwrap().push(event);
@@ -3395,7 +3394,7 @@ mod pipeline_tests {
     struct CommandRemote {
         outcomes: VecDeque<Result<i32, DeployError>>,
         calls: Arc<Mutex<Vec<String>>>,
-        cancel_after_calls: Option<(usize, Arc<AtomicBool>)>,
+        cancel_after_calls: Option<(usize, CancellationToken)>,
         observed_timeouts: Option<Arc<Mutex<Vec<Duration>>>>,
     }
 
@@ -3422,7 +3421,7 @@ mod pipeline_tests {
         fn cancelling_after(
             outcomes: impl IntoIterator<Item = Result<i32, DeployError>>,
             count: usize,
-            cancelled: Arc<AtomicBool>,
+            cancelled: CancellationToken,
         ) -> (Self, Arc<Mutex<Vec<String>>>) {
             let (mut remote, calls) = Self::new(outcomes);
             remote.cancel_after_calls = Some((count, cancelled));
@@ -3455,7 +3454,7 @@ mod pipeline_tests {
             &mut self,
             _remote_path: &str,
             _local_path: &Path,
-            _cancelled: &AtomicBool,
+            _cancelled: &CancellationToken,
             _progress: &mut dyn FnMut(u64),
         ) -> Result<(), DeployError> {
             Ok(())
@@ -3465,7 +3464,7 @@ mod pipeline_tests {
             &mut self,
             _archive_path: &str,
             _destination: &str,
-            _cancelled: &AtomicBool,
+            _cancelled: &CancellationToken,
         ) -> Result<(), DeployError> {
             Ok(())
         }
@@ -3481,18 +3480,18 @@ mod pipeline_tests {
         fn execute_command(
             &mut self,
             command: &str,
-            cancelled: &AtomicBool,
+            cancelled: &CancellationToken,
             output: &mut dyn FnMut(&str, String),
         ) -> Result<crate::tools::release_package_deploy::RemoteCommandResult, DeployError>
         {
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return Err(DeployError::cancelled_command());
             }
             self.calls.lock().unwrap().push(command.to_string());
             output("stdout", format!("{command}-out"));
             if let Some((count, cancel)) = &self.cancel_after_calls {
                 if self.calls.lock().unwrap().len() == *count {
-                    cancel.store(true, Ordering::Release);
+                    cancel.cancel();
                 }
             }
             match self.outcomes.pop_front().unwrap_or(Ok(0)) {
@@ -3506,7 +3505,7 @@ mod pipeline_tests {
         fn execute_command_with_timeout(
             &mut self,
             command: &str,
-            cancelled: &AtomicBool,
+            cancelled: &CancellationToken,
             timeout: Duration,
             output: &mut dyn FnMut(&str, String),
         ) -> Result<crate::tools::release_package_deploy::RemoteCommandResult, DeployError>
@@ -3534,7 +3533,7 @@ mod pipeline_tests {
     #[test]
     fn health_check_retries_until_success() {
         let sink = CollectingSink::default();
-        let cancelled = AtomicBool::new(false);
+        let cancelled = CancellationToken::new();
         let mut attempts = 0;
         let mut waits = 0;
 
@@ -3709,7 +3708,7 @@ mod pipeline_tests {
             &mut self,
             _remote_path: &str,
             _local_path: &Path,
-            _cancelled: &std::sync::atomic::AtomicBool,
+            _cancelled: &CancellationToken,
             _progress: &mut dyn FnMut(u64),
         ) -> Result<(), DeployError> {
             Ok(())
@@ -3719,7 +3718,7 @@ mod pipeline_tests {
             &mut self,
             _archive_path: &str,
             _destination: &str,
-            _cancelled: &std::sync::atomic::AtomicBool,
+            _cancelled: &CancellationToken,
         ) -> Result<(), DeployError> {
             Ok(())
         }
@@ -3735,7 +3734,7 @@ mod pipeline_tests {
         fn execute_command(
             &mut self,
             _command: &str,
-            _cancelled: &std::sync::atomic::AtomicBool,
+            _cancelled: &CancellationToken,
             _output: &mut dyn FnMut(&str, String),
         ) -> Result<crate::tools::release_package_deploy::RemoteCommandResult, DeployError>
         {
@@ -3746,13 +3745,13 @@ mod pipeline_tests {
             &mut self,
             _path: &str,
             _lines: u32,
-            cancelled: &std::sync::atomic::AtomicBool,
+            cancelled: &CancellationToken,
             output: &mut dyn FnMut(&str, String),
         ) -> Result<crate::tools::release_package_deploy::RemoteCommandResult, DeployError>
         {
             loop {
                 let Some((stream, line)) = self.lines.lock().unwrap().pop_front() else {
-                    if cancelled.load(std::sync::atomic::Ordering::Acquire) {
+                    if cancelled.is_cancelled() {
                         return Err(DeployError::cancelled_command());
                     }
                     thread::sleep(Duration::from_millis(1));
@@ -3765,14 +3764,14 @@ mod pipeline_tests {
 
     #[test]
     fn application_exit_waits_for_the_active_owner_and_has_a_bounded_timeout() {
-        let active = Arc::new(AtomicBool::new(true));
-        let worker_active = active.clone();
+        let is_active = Arc::new(AtomicBool::new(true));
+        let worker_active = is_active.clone();
         let worker = thread::spawn(move || {
             thread::sleep(Duration::from_millis(30));
             worker_active.store(false, Ordering::Release);
         });
         assert!(wait_for_release_with(Duration::from_secs(1), || {
-            active.load(Ordering::Acquire)
+            is_active.load(Ordering::Acquire)
         }));
         worker.join().unwrap();
         assert!(!wait_for_release_with(Duration::ZERO, || true));
@@ -3781,7 +3780,7 @@ mod pipeline_tests {
     #[test]
     fn health_check_exhaustion_keeps_deployment_and_reports_validation_failure() {
         let sink = CollectingSink::default();
-        let cancelled = AtomicBool::new(false);
+        let cancelled = CancellationToken::new();
         let mut attempts = 0;
 
         let summary = run_health_check_with(
@@ -3807,7 +3806,7 @@ mod pipeline_tests {
     #[test]
     fn health_check_cancellation_during_retry_wait_stops_requests() {
         let sink = CollectingSink::default();
-        let cancelled = AtomicBool::new(false);
+        let cancelled = CancellationToken::new();
         let mut attempts = 0;
 
         let summary = run_health_check_with(
@@ -3822,7 +3821,7 @@ mod pipeline_tests {
                 Ok(503)
             },
             |cancelled| {
-                cancelled.store(true, Ordering::Release);
+                cancelled.cancel();
                 false
             },
         );
@@ -3834,7 +3833,7 @@ mod pipeline_tests {
     }
     #[cfg(windows)]
     impl CollectingSink {
-        fn cancelling_during_archive(cancelled: Arc<AtomicBool>) -> Self {
+        fn cancelling_during_archive(cancelled: CancellationToken) -> Self {
             Self {
                 logs: Mutex::new(Vec::new()),
                 statuses: Mutex::new(Vec::new()),
@@ -4134,7 +4133,7 @@ mod pipeline_tests {
             &run_identity("keyword-run"),
             project,
             targets,
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             ProcessSlots::new(),
             Arc::new(CollectingSink::default()),
         )
@@ -4294,7 +4293,7 @@ mod pipeline_tests {
             output,
             "release".into(),
             true,
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             Arc::new(Sink),
             move |archive, cancelled| {
                 let mut rename_count = 0;
@@ -4416,7 +4415,7 @@ mod pipeline_tests {
             succeeded_upload_summary(),
             commands,
             Box::new(remote),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             Duration::from_secs(600),
             sink.clone(),
         );
@@ -4476,7 +4475,7 @@ mod pipeline_tests {
             succeeded_upload_summary(),
             vec![CommandSnapshot::new(ReleaseTarget::Frontend, "slow-deploy")],
             Box::new(remote),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             timeout,
             Arc::new(CollectingSink::default()),
         );
@@ -4514,7 +4513,7 @@ mod pipeline_tests {
             summary,
             vec![CommandSnapshot::new(ReleaseTarget::Frontend, "reload-web")],
             control.expect("committed deployment keeps its control connection"),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             Duration::from_secs(600),
             sink,
         );
@@ -4540,7 +4539,7 @@ mod pipeline_tests {
             summary,
             vec![CommandSnapshot::new(ReleaseTarget::Frontend, "reload-web")],
             Box::new(remote),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             Duration::from_secs(600),
             Arc::new(CollectingSink::default()),
         );
@@ -4564,7 +4563,7 @@ mod pipeline_tests {
             summary,
             vec![CommandSnapshot::new(ReleaseTarget::Frontend, "reload-web")],
             Box::new(remote),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             Duration::from_secs(600),
             Arc::new(CollectingSink::default()),
         );
@@ -4594,7 +4593,7 @@ mod pipeline_tests {
             upload,
             Vec::new(),
             Box::new(remote),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             Duration::from_secs(600),
             sink.clone(),
         );
@@ -4625,9 +4624,8 @@ mod pipeline_tests {
 
     #[test]
     fn post_upload_command_cancellation_stops_later_commands_without_retry_snapshot() {
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let (remote, calls) =
-            CommandRemote::cancelling_after([Ok(0), Ok(0)], 1, Arc::clone(&cancelled));
+        let cancelled = CancellationToken::new();
+        let (remote, calls) = CommandRemote::cancelling_after([Ok(0), Ok(0)], 1, cancelled.clone());
         let sink = Arc::new(CollectingSink::default());
 
         let summary = run_post_upload_commands(
@@ -4713,8 +4711,8 @@ mod pipeline_tests {
             DeployAuthorization {
                 consumed: consumed_preflight_with_existing(Vec::new()),
             },
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            CancellationToken::new(),
             &Arc::new(SshSocketRegistry::new()),
             Arc::new(Sink),
             noop_remote_log_sink(),
@@ -4801,9 +4799,9 @@ mod pipeline_tests {
     #[test]
     fn late_cancellation_does_not_override_local_committed_cleanup_warning() {
         let (_root, final_path, summary) = run_local_cleanup_warning_case(1, None);
-        let cancelled = AtomicBool::new(true);
-        let finished = AtomicBool::new(false);
-        let cancel_won = AtomicBool::new(false);
+        let cancelled = cancelled_token();
+        let finished = CancellationToken::new();
+        let cancel_won = CancellationToken::new();
 
         let result = claim_pipeline_result(
             Ok(summary),
@@ -4820,7 +4818,7 @@ mod pipeline_tests {
             .error
             .as_deref()
             .is_some_and(|error| error.contains("清理旧归档备份")));
-        assert!(!cancel_won.load(Ordering::Acquire));
+        assert!(!cancel_won.is_cancelled());
     }
 
     #[test]
@@ -4915,9 +4913,9 @@ mod pipeline_tests {
         );
         let result = claim_pipeline_result(
             Ok(summary),
-            &AtomicBool::new(true),
-            &AtomicBool::new(false),
-            &AtomicBool::new(false),
+            &cancelled_token(),
+            &CancellationToken::new(),
+            &CancellationToken::new(),
             &Mutex::new(()),
         );
 
@@ -4927,10 +4925,17 @@ mod pipeline_tests {
         ));
     }
 
+    /// 兄弟目标失败只置位上传停止闸门，不把这次运行判成用户中止。
+    ///
+    /// 闸门本身由 `deploy_parallel` 在生产路径上置位（`release_package_deploy.rs`
+    /// 的 `parallel_deploy_stops_sibling_after_upload_failure` 锁定），这里锁定的是它的
+    /// 下游后果：终态认领只看中止请求，因此结果必须落在"打包成功但上传失败"上，
+    /// 而不是被折叠成「已中止」。
     #[test]
-    fn internal_upload_stop_does_not_mark_user_cancelled() {
-        let cancelled = AtomicBool::new(false);
-        let upload_stop = AtomicBool::new(true);
+    fn sibling_upload_failure_is_not_claimed_as_user_cancellation() {
+        let cancelled = CancellationToken::new();
+        let finished = CancellationToken::new();
+        let cancel_won = CancellationToken::new();
         let result = claim_pipeline_result(
             Ok(combine_package_and_deploy(
                 PipelineSummary {
@@ -4946,15 +4951,19 @@ mod pipeline_tests {
                 Err(DeployError::failed("并行上传因其他目标失败而停止")),
             )),
             &cancelled,
-            &AtomicBool::new(false),
-            &AtomicBool::new(false),
+            &finished,
+            &cancel_won,
             &Mutex::new(()),
         )
         .unwrap();
 
         assert_eq!(result.status, "package_succeeded_upload_failed");
-        assert!(!cancelled.load(Ordering::Acquire));
-        assert!(upload_stop.load(Ordering::Acquire));
+        assert_eq!(
+            result.error.as_deref(),
+            Some("并行上传因其他目标失败而停止")
+        );
+        assert!(!cancelled.is_cancelled());
+        assert!(!cancel_won.is_cancelled());
     }
 
     #[test]
@@ -4976,7 +4985,7 @@ mod pipeline_tests {
             &run_identity("run-phase"),
             project(),
             vec![ReleaseTarget::Frontend],
-            Arc::new(AtomicBool::new(true)),
+            cancelled_token(),
             ProcessSlots::new(),
             Arc::new(Sink),
         );
@@ -4988,13 +4997,13 @@ mod pipeline_tests {
 
     #[test]
     fn completed_run_rejects_late_cancellation() {
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let upload_stop = Arc::new(AtomicBool::new(false));
-        let finished = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
+        let upload_stop = CancellationToken::new();
+        let finished = CancellationToken::new();
         let claim_lock = Arc::new(Mutex::new(()));
         {
             let _guard = claim_lock.lock().unwrap();
-            finished.store(true, Ordering::Release);
+            finished.cancel();
         }
         let active = ActiveRun {
             run_id: "finished".into(),
@@ -5006,8 +5015,8 @@ mod pipeline_tests {
             claim_lock,
         };
         assert!(!request_cancel(&active));
-        assert!(!cancelled.load(Ordering::Acquire));
-        assert!(!upload_stop.load(Ordering::Acquire));
+        assert!(!cancelled.is_cancelled());
+        assert!(!upload_stop.is_cancelled());
     }
 
     #[test]
@@ -5020,21 +5029,21 @@ mod pipeline_tests {
         let ssh_sockets = Arc::new(SshSocketRegistry::new());
         ssh_sockets.register(first).unwrap();
         ssh_sockets.register(second).unwrap();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let upload_stop = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
+        let upload_stop = CancellationToken::new();
         let active = ActiveRun {
             run_id: "uploading".into(),
             cancelled: cancelled.clone(),
             upload_stop: upload_stop.clone(),
             process_slots: ProcessSlots::new(),
             ssh_sockets: ssh_sockets.clone(),
-            finished: Arc::new(AtomicBool::new(false)),
+            finished: CancellationToken::new(),
             claim_lock: Arc::new(Mutex::new(())),
         };
 
         assert!(request_cancel(&active));
-        assert!(cancelled.load(Ordering::Acquire));
-        assert!(upload_stop.load(Ordering::Acquire));
+        assert!(cancelled.is_cancelled());
+        assert!(upload_stop.is_cancelled());
         assert_eq!(ssh_sockets.len_for_test(), 0);
         let mut byte = [0_u8; 1];
         assert_eq!(first_server.read(&mut byte).unwrap(), 0);
@@ -5043,9 +5052,9 @@ mod pipeline_tests {
 
     #[test]
     fn cancellation_before_terminal_claim_wins_with_archive_phase() {
-        let cancelled = Arc::new(AtomicBool::new(true));
-        let finished = Arc::new(AtomicBool::new(false));
-        let cancel_won = Arc::new(AtomicBool::new(false));
+        let cancelled = cancelled_token();
+        let finished = CancellationToken::new();
+        let cancel_won = CancellationToken::new();
         let result = claim_pipeline_result(
             Ok(PipelineSummary {
                 status: "succeeded",
@@ -5066,15 +5075,15 @@ mod pipeline_tests {
             result,
             Err(PipelineError::Cancelled { phase: "overall" })
         ));
-        assert!(finished.load(Ordering::Acquire));
-        assert!(cancel_won.load(Ordering::Acquire));
+        assert!(finished.is_cancelled());
+        assert!(cancel_won.is_cancelled());
     }
 
     #[test]
     fn late_cancellation_does_not_override_a_committed_upload() {
-        let cancelled = AtomicBool::new(true);
-        let finished = AtomicBool::new(false);
-        let cancel_won = AtomicBool::new(false);
+        let cancelled = cancelled_token();
+        let finished = CancellationToken::new();
+        let cancel_won = CancellationToken::new();
         let package = PipelineSummary {
             status: "succeeded",
             archive_path: Some(PathBuf::from("archive")),
@@ -5095,7 +5104,7 @@ mod pipeline_tests {
         .unwrap();
 
         assert_eq!(result.status, "succeeded");
-        assert!(!cancel_won.load(Ordering::Acquire));
+        assert!(!cancel_won.is_cancelled());
     }
 
     #[cfg(windows)]
@@ -5158,7 +5167,7 @@ mod pipeline_tests {
         let mut consumed = consumed_preflight_with_existing(Vec::new());
         consumed.binding.targets = vec![RemoteTarget::Frontend];
         consumed.binding.frontend_remote_dir = "/srv/app/web".into();
-        let cancelled = AtomicBool::new(false);
+        let cancelled = CancellationToken::new();
         let sink = Sink;
 
         let mut first = build_retry_deployment_request("retry-1", &retry, &consumed).unwrap();
@@ -5214,8 +5223,8 @@ mod pipeline_tests {
             &project,
             retry,
             DeployAuthorization { consumed },
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            CancellationToken::new(),
             &Arc::new(SshSocketRegistry::new()),
             Arc::new(Sink),
             noop_remote_log_sink(),
@@ -5377,7 +5386,7 @@ mod pipeline_tests {
             &run_identity("build-run"),
             project,
             vec![ReleaseTarget::Frontend, ReleaseTarget::Backend],
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             ProcessSlots::new(),
             Arc::new(CollectingSink::default()),
         )
@@ -5403,7 +5412,7 @@ mod pipeline_tests {
         fs::create_dir(&output_root).unwrap();
         let project = frontend_build_project(&root.0, "invalid_mode");
         let sink = Arc::new(CollectingSink::default());
-        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
         let build = run_build_pipeline(
             &run_identity("archive-failed"),
             project.clone(),
@@ -5453,7 +5462,7 @@ mod pipeline_tests {
             root.0.join("missing-output"),
             "release".into(),
             false,
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             sink.clone(),
         )
         .unwrap_err();
@@ -5475,7 +5484,7 @@ mod pipeline_tests {
         let output_root = root.0.join("output");
         fs::create_dir(&output_root).unwrap();
         let project = frontend_build_project(&root.0, "zip_directory");
-        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
         let build = run_build_pipeline(
             &run_identity("zip-run"),
             project.clone(),
@@ -5511,7 +5520,7 @@ mod pipeline_tests {
         fs::create_dir_all(&existing).unwrap();
         fs::write(existing.join("stale.txt"), "stale").unwrap();
         let project = frontend_build_project(&root.0, "copy_directory");
-        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
         let build = run_build_pipeline(
             &run_identity("overwrite-run"),
             project.clone(),
@@ -5544,7 +5553,7 @@ mod pipeline_tests {
         let output_root = root.0.join("output");
         fs::create_dir(&output_root).unwrap();
         let project = frontend_build_project(&root.0, "copy_directory");
-        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancelled = CancellationToken::new();
         let sink = Arc::new(CollectingSink::cancelling_during_archive(cancelled.clone()));
         let build = run_build_pipeline(
             &run_identity("cancel-archive"),
@@ -5572,6 +5581,64 @@ mod pipeline_tests {
         ));
         assert!(!output_root.join("release").exists());
         assert_eq!(sink.last_status("frontend").as_deref(), Some("cancelled"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mid_run_cancellation_keeps_the_whole_status_sequence_with_a_cancelled_terminal() {
+        let root = TestDir::new();
+        let output_root = root.0.join("output");
+        fs::create_dir(&output_root).unwrap();
+        let project = frontend_build_project(&root.0, "copy_directory");
+        let identity = run_identity("cancel-sequence");
+        let cancelled = CancellationToken::new();
+        // 归档开始后置位中止请求，复现"构建成功、归档途中被中止"的真实时序。
+        let sink = Arc::new(CollectingSink::cancelling_during_archive(cancelled.clone()));
+        let build = run_build_pipeline(
+            &identity,
+            project.clone(),
+            vec![ReleaseTarget::Frontend],
+            cancelled.clone(),
+            ProcessSlots::new(),
+            sink.clone(),
+        )
+        .unwrap();
+        let result = run_local_archive_pipeline(
+            &identity,
+            build,
+            output_root,
+            "release".into(),
+            false,
+            cancelled.clone(),
+            sink.clone(),
+        );
+        // 中止请求必须走终态认领，才能得到整体「已中止」而不是把中止当成普通失败。
+        let result = claim_pipeline_result(
+            result,
+            &cancelled,
+            &CancellationToken::new(),
+            &CancellationToken::new(),
+            &Mutex::new(()),
+        );
+        emit_terminal_result(sink.as_ref(), &identity, &project, result, false);
+
+        let sequence: Vec<(String, String)> = sink
+            .statuses
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|event| (event.phase.clone(), event.status.clone()))
+            .collect();
+        assert_eq!(
+            sequence,
+            vec![
+                ("frontend".into(), "running".into()),
+                ("frontend".into(), "succeeded".into()),
+                ("frontend".into(), "cancelled".into()),
+                ("overall".into(), "cancelled".into()),
+            ]
+        );
+        assert_eq!(sequence.last().unwrap().0, "overall");
     }
 
     #[cfg(windows)]
@@ -5626,7 +5693,7 @@ mod pipeline_tests {
             &run_identity("smoke-run"),
             project.clone(),
             vec![ReleaseTarget::Frontend, ReleaseTarget::Backend],
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             ProcessSlots::new(),
             sink.clone(),
         )
@@ -5637,7 +5704,7 @@ mod pipeline_tests {
             output_root,
             "20260723-冒烟项目".into(),
             false,
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             sink.clone(),
         )
         .unwrap();
@@ -5700,7 +5767,7 @@ mod pipeline_tests {
             &run_identity("failed-run"),
             project.clone(),
             vec![ReleaseTarget::Frontend, ReleaseTarget::Backend],
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             ProcessSlots::new(),
             Arc::new(CollectingSink::default()),
         )
@@ -5711,7 +5778,7 @@ mod pipeline_tests {
             output_root.clone(),
             "20260723-冒烟项目".into(),
             false,
-            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
             Arc::new(CollectingSink::default()),
         )
         .unwrap();

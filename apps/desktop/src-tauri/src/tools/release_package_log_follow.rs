@@ -1,10 +1,10 @@
 use serde::Serialize;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use tauri::Emitter;
+use tokio_util::sync::CancellationToken;
 
 use super::release_package_deploy::RemoteFs;
 use super::release_package_model::ReleasePackageEnvironmentKind;
@@ -156,7 +156,7 @@ pub(crate) struct RemoteLogFollowSession {
     environment: ReleasePackageEnvironmentKind,
     path: String,
     buffer: Arc<Mutex<RemoteLogRingBuffer>>,
-    stop: Arc<AtomicBool>,
+    stop: CancellationToken,
     last_activity: Arc<Mutex<Instant>>,
     idle_timeout: Option<Duration>,
     sink: Arc<dyn RemoteLogSink>,
@@ -183,7 +183,7 @@ impl RemoteLogFollowSession {
             environment,
             path,
             buffer: Arc::new(Mutex::new(RemoteLogRingBuffer::new(REMOTE_LOG_BUFFER_CAPACITY))),
-            stop: Arc::new(AtomicBool::new(false)),
+            stop: CancellationToken::new(),
             last_activity: Arc::new(Mutex::new(Instant::now())),
             idle_timeout,
             sink,
@@ -206,7 +206,7 @@ impl RemoteLogFollowSession {
         let project_id = self.project_id;
         let environment = self.environment;
         let path = self.path.clone();
-        let stop = Arc::clone(&self.stop);
+        let stop = self.stop.clone();
         let sink = Arc::clone(&self.sink);
         let thread_buffer = Arc::clone(&self.buffer);
         let thread_last_activity = Arc::clone(&self.last_activity);
@@ -237,7 +237,7 @@ impl RemoteLogFollowSession {
                 let result = remote.tail_log(
                     &path,
                     backfill_lines,
-                    stop.as_ref(),
+                    &stop,
                     &mut |stream: &str, line: String| {
                         line_state.on_line(stream, line);
                     },
@@ -288,7 +288,7 @@ impl RemoteLogFollowSession {
     }
 
     fn request_stop(&self) {
-        self.stop.store(true, Ordering::Release);
+        self.stop.cancel();
     }
 
     fn join(&self) {
@@ -412,7 +412,7 @@ fn prune_if_over_budget() {
     while sessions.len() > KEEP_STOPPED {
         let Some(index) = sessions
             .iter()
-            .position(|session| session.stop.load(Ordering::Acquire))
+            .position(|session| session.stop.is_cancelled())
         else {
             break;
         };
@@ -506,7 +506,7 @@ pub(crate) fn start_manual_session_with_idle(
         .name("release-package-log-follow-idle".to_string())
         .spawn(move || {
             loop {
-                if idle_session.stop.load(Ordering::Acquire) {
+                if idle_session.stop.is_cancelled() {
                     return;
                 }
                 let last = *idle_session.last_activity.lock().unwrap();
@@ -557,7 +557,7 @@ pub(crate) fn cancel_follow_session(session_id: &str) -> Result<bool, String> {
             }
         }
     }
-    let was_active = !session.stop.load(Ordering::Acquire);
+    let was_active = !session.stop.is_cancelled();
     session.request_stop();
     session.join();
     Ok(was_active)
@@ -603,6 +603,7 @@ mod tests {
     use super::super::release_package_deploy::DeployError;
     use std::path::Path;
     use std::sync::Mutex as StdMutex;
+    use tokio_util::sync::CancellationToken;
 
     #[derive(Default)]
     struct RecordingSink {
@@ -648,7 +649,7 @@ mod tests {
             &mut self,
             _remote_path: &str,
             _local_path: &Path,
-            _cancelled: &AtomicBool,
+            _cancelled: &CancellationToken,
             _progress: &mut dyn FnMut(u64),
         ) -> Result<(), DeployError> {
             Ok(())
@@ -658,7 +659,7 @@ mod tests {
             &mut self,
             _archive_path: &str,
             _destination: &str,
-            _cancelled: &AtomicBool,
+            _cancelled: &CancellationToken,
         ) -> Result<(), DeployError> {
             Ok(())
         }
@@ -674,7 +675,7 @@ mod tests {
         fn execute_command(
             &mut self,
             _command: &str,
-            _cancelled: &AtomicBool,
+            _cancelled: &CancellationToken,
             _output: &mut dyn FnMut(&str, String),
         ) -> Result<super::super::release_package_deploy::RemoteCommandResult, DeployError>
         {
@@ -685,7 +686,7 @@ mod tests {
             &mut self,
             _path: &str,
             _lines: u32,
-            cancelled: &AtomicBool,
+            cancelled: &CancellationToken,
             output: &mut dyn FnMut(&str, String),
         ) -> Result<super::super::release_package_deploy::RemoteCommandResult, DeployError>
         {
@@ -695,7 +696,7 @@ mod tests {
                 match queued {
                     Some((stream, line)) => output(&stream, line),
                     None => {
-                        if cancelled.load(Ordering::Acquire) {
+                        if cancelled.is_cancelled() {
                             return Err(DeployError::cancelled_command());
                         }
                         thread::sleep(Duration::from_millis(1));

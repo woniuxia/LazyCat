@@ -24,6 +24,7 @@ use super::release_package_model::ReleasePackageEnvironmentKind;
 use super::release_package_transfer::{
     create_preflight_probe_archive, PREFLIGHT_PROBE_CONTENT, PREFLIGHT_PROBE_ENTRY,
 };
+use tokio_util::sync::CancellationToken;
 
 const SSH_TIMEOUT: Duration = Duration::from_secs(10);
 const PROBE_TTL: Duration = Duration::from_secs(300);
@@ -680,9 +681,9 @@ fn extract_tar_gz_with_session(
     session: &Session,
     archive_path: &str,
     destination: &str,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
 ) -> Result<(), DeployError> {
-    if cancelled.load(Ordering::Acquire) {
+    if cancelled.is_cancelled() {
         return Err(DeployError::cancelled_extraction());
     }
     let command = format!(
@@ -700,7 +701,7 @@ fn extract_tar_gz_with_session(
     let mut decoder = RemoteCommandOutputDecoder::default();
     let mut output_lines = Vec::new();
     let read_result = (|| loop {
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             return Err(DeployError::cancelled_extraction());
         }
         let stdout_read = read_command_stream(
@@ -785,7 +786,7 @@ fn check_frontend_tar_probe(
         }
         sftp.mkdir(Path::new(&destination), 0o755)
             .map_err(|error| format!("创建前端压缩预检解压目录失败：{error}"))?;
-        extract_tar_gz_with_session(session, &archive, &destination, &AtomicBool::new(false))
+        extract_tar_gz_with_session(session, &archive, &destination, &CancellationToken::new())
             .map_err(|error| format!("服务器不支持 tar + gzip 前端传输：{}", error.message))?;
         let stat = remote_stat(sftp, Path::new(&probe_file))?
             .ok_or_else(|| "前端压缩预检解压后缺少探针文件".to_string())?;
@@ -940,7 +941,7 @@ impl RemoteFs for CommandRemoteFs {
         &mut self,
         _remote_path: &str,
         _local_path: &Path,
-        _cancelled: &AtomicBool,
+        _cancelled: &CancellationToken,
         _progress: &mut dyn FnMut(u64),
     ) -> Result<(), DeployError> {
         Err(DeployError::failed("命令重试连接不支持 SFTP 操作"))
@@ -950,7 +951,7 @@ impl RemoteFs for CommandRemoteFs {
         &mut self,
         _archive_path: &str,
         _destination: &str,
-        _cancelled: &AtomicBool,
+        _cancelled: &CancellationToken,
     ) -> Result<(), DeployError> {
         Err(DeployError::failed("命令重试连接不支持远端解压"))
     }
@@ -966,10 +967,10 @@ impl RemoteFs for CommandRemoteFs {
     fn execute_command(
         &mut self,
         command: &str,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         output: &mut dyn FnMut(&str, String),
     ) -> Result<RemoteCommandResult, DeployError> {
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             return Err(DeployError::cancelled_command());
         }
         let mut channel = self
@@ -995,7 +996,7 @@ impl RemoteFs for CommandRemoteFs {
     fn execute_command_with_timeout(
         &mut self,
         command: &str,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         timeout: Duration,
         output: &mut dyn FnMut(&str, String),
     ) -> Result<RemoteCommandResult, DeployError> {
@@ -1006,7 +1007,7 @@ impl RemoteFs for CommandRemoteFs {
         &mut self,
         path: &str,
         lines: u32,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         output: &mut dyn FnMut(&str, String),
     ) -> Result<RemoteCommandResult, DeployError> {
         execute_log_tail(&self.session, path, lines, cancelled, output)
@@ -1095,12 +1096,12 @@ fn read_command_stream<R: Read>(
 
 fn read_command_streams(
     channel: &mut ssh2::Channel,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     output: &mut dyn FnMut(&str, String),
 ) -> Result<(), DeployError> {
     let mut decoder = RemoteCommandOutputDecoder::default();
     loop {
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             return Err(DeployError::cancelled_command());
         }
         let stdout_read =
@@ -1127,14 +1128,14 @@ fn read_command_streams(
 
 fn read_command_streams_with_deadline(
     channel: &mut ssh2::Channel,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     timeout: Duration,
     output: &mut dyn FnMut(&str, String),
 ) -> Result<(), DeployError> {
     let deadline = Instant::now() + timeout;
     let mut decoder = RemoteCommandOutputDecoder::default();
     loop {
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             return Err(DeployError::cancelled_command());
         }
         if Instant::now() >= deadline {
@@ -1168,11 +1169,11 @@ fn read_command_streams_with_deadline(
 fn execute_timed_command(
     session: &Session,
     command: &str,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     timeout: Duration,
     output: &mut dyn FnMut(&str, String),
 ) -> Result<RemoteCommandResult, DeployError> {
-    if cancelled.load(Ordering::Acquire) {
+    if cancelled.is_cancelled() {
         return Err(DeployError::cancelled_command());
     }
     let mut channel = session
@@ -1207,10 +1208,10 @@ fn execute_log_tail(
     session: &Session,
     path: &str,
     lines: u32,
-    cancelled: &AtomicBool,
+    cancelled: &CancellationToken,
     output: &mut dyn FnMut(&str, String),
 ) -> Result<RemoteCommandResult, DeployError> {
-    if cancelled.load(Ordering::Acquire) {
+    if cancelled.is_cancelled() {
         return Err(DeployError::cancelled_command());
     }
     let command = build_log_tail_command(path, lines);
@@ -1272,7 +1273,7 @@ impl RemoteFs for SftpRemoteFs {
         &mut self,
         remote_path: &str,
         local_path: &Path,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         progress: &mut dyn FnMut(u64),
     ) -> Result<(), DeployError> {
         let mut local = File::open(local_path).map_err(DeployError::local_io)?;
@@ -1281,7 +1282,7 @@ impl RemoteFs for SftpRemoteFs {
         })?;
         let mut buffer = [0_u8; 64 * 1024];
         loop {
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return Err(DeployError::cancelled());
             }
             let size = local.read(&mut buffer).map_err(DeployError::local_io)?;
@@ -1291,7 +1292,7 @@ impl RemoteFs for SftpRemoteFs {
             remote.write_all(&buffer[..size]).map_err(|error| {
                 DeployError::failed(format!("写入远端文件失败（{remote_path}）：{error}"))
             })?;
-            if cancelled.load(Ordering::Acquire) {
+            if cancelled.is_cancelled() {
                 return Err(DeployError::cancelled());
             }
             progress(size as u64);
@@ -1305,7 +1306,7 @@ impl RemoteFs for SftpRemoteFs {
         &mut self,
         archive_path: &str,
         destination: &str,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
     ) -> Result<(), DeployError> {
         extract_tar_gz_with_session(&self.session, archive_path, destination, cancelled)
     }
@@ -1347,10 +1348,10 @@ impl RemoteFs for SftpRemoteFs {
     fn execute_command(
         &mut self,
         command: &str,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         output: &mut dyn FnMut(&str, String),
     ) -> Result<RemoteCommandResult, DeployError> {
-        if cancelled.load(Ordering::Acquire) {
+        if cancelled.is_cancelled() {
             return Err(DeployError::cancelled_command());
         }
         let mut channel = self
@@ -1378,7 +1379,7 @@ impl RemoteFs for SftpRemoteFs {
     fn execute_command_with_timeout(
         &mut self,
         command: &str,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         timeout: Duration,
         output: &mut dyn FnMut(&str, String),
     ) -> Result<RemoteCommandResult, DeployError> {
@@ -1389,7 +1390,7 @@ impl RemoteFs for SftpRemoteFs {
         &mut self,
         path: &str,
         lines: u32,
-        cancelled: &AtomicBool,
+        cancelled: &CancellationToken,
         output: &mut dyn FnMut(&str, String),
     ) -> Result<RemoteCommandResult, DeployError> {
         execute_log_tail(&self.session, path, lines, cancelled, output)
@@ -1548,11 +1549,18 @@ mod tests {
     use std::net::{SocketAddr, ToSocketAddrs};
     use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
+    use tokio_util::sync::CancellationToken;
     use uuid::Uuid;
     use zeroize::Zeroizing;
+
+    fn cancelled_token() -> CancellationToken {
+        let token = CancellationToken::new();
+        token.cancel();
+        token
+    }
 
     fn snapshot() -> ProbeSnapshot {
         ProbeSnapshot {
@@ -2084,7 +2092,7 @@ mod tests {
             ArtifactManifest::from_directory(ReleaseTarget::Frontend, &frontend)?;
         let frontend_archive = crate::tools::release_package_transfer::create_frontend_transfer(
             &frontend_manifest,
-            &AtomicBool::new(false),
+            &CancellationToken::new(),
         )
         .map_err(|error| error.message)?;
         Ok(DeploymentRequest {
@@ -2126,7 +2134,7 @@ mod tests {
             deploy(
                 &mut remote,
                 &initial,
-                &AtomicBool::new(false),
+                &CancellationToken::new(),
                 |bytes, _| uploaded += bytes,
             )
             .map_err(|error| error.to_string())?;
@@ -2153,7 +2161,7 @@ mod tests {
             deploy(
                 &mut remote,
                 &replacement,
-                &AtomicBool::new(false),
+                &CancellationToken::new(),
                 |_, _| {},
             )
             .map_err(|error| error.to_string())?;
@@ -2166,7 +2174,8 @@ mod tests {
             }
 
             let cancelled = deployment_request(&local.0, &remote_root, "cancelled", true, true)?;
-            let error = deploy(&mut remote, &cancelled, &AtomicBool::new(true), |_, _| {})
+            let delete_cancelled = cancelled_token();
+            let error = deploy(&mut remote, &cancelled, &delete_cancelled, |_, _| {})
                 .expect_err("cancelled deployment should fail");
             let formal_target = remote
                 .metadata(&format!("{remote_root}/web"))
@@ -2249,8 +2258,8 @@ mod tests {
             deploy_parallel(
                 remotes,
                 plan,
-                Arc::new(AtomicBool::new(false)),
-                Arc::new(AtomicBool::new(false)),
+                CancellationToken::new(),
+                CancellationToken::new(),
                 progress,
                 Arc::new(|_| {}),
                 interrupt_transport,
