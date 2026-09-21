@@ -473,7 +473,7 @@ fn verify_certificate_hostname(peer: &X509, hostname: Option<&str>) -> TlsHostna
         if san_dns.is_empty() {
             peer.subject_name()
                 .entries_by_nid(openssl::nid::Nid::COMMONNAME)
-                .filter_map(|entry| entry.data().as_utf8().ok())
+                .filter_map(|entry| entry.data().to_string().ok())
                 .any(|name| dns_identity_matches(name.as_ref(), hostname))
         } else {
             san_dns
@@ -561,7 +561,7 @@ fn format_x509_name(name: &X509NameRef) -> String {
             let key = entry.object().nid().short_name().unwrap_or("OID");
             let value = entry
                 .data()
-                .as_utf8()
+                .to_string()
                 .map(|value| value.to_string())
                 .unwrap_or_else(|_| hex_bytes(entry.data().as_slice(), ""));
             format!("{key}={value}")

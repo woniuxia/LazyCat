@@ -109,9 +109,18 @@ mod tests {
             width: 0,
             height: 0,
         };
+        // 契约：极端尺寸下不得 panic、不得回绕溢出，且必须返回确定值。
+        // 原断言 `position.1 >= i32::MIN` 恒真、无校验价值（clippy 亦以
+        // absurd_extreme_comparisons 报错）；i32 值域断言同样恒真，故改为直接校验返回的
+        // 确定值——与实现同为 i64 运算、最后 clamp 回 i32。
+        // 说明：此处不复用 `is_visible`，其内部 `area.x + area.width` 在本用例下即会 i32 溢出。
         let position = card_position(area, size, usize::MAX);
-        assert_eq!(position.0, i32::MAX);
-        assert!(position.1 >= i32::MIN);
+        let remaining_y = (i64::from(area.height) - i64::from(size.height)).max(0);
+        // 偏移 = ordinal.min(5) * 28 = 140（本位序取 5），与实现 line 20 一致。
+        let relative_y = (remaining_y / 3 + 140).clamp(0, remaining_y);
+        let expected_y =
+            (i64::from(area.y) + relative_y).clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+        assert_eq!(position, (i32::MAX, expected_y));
     }
 
     #[test]

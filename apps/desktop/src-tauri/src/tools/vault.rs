@@ -481,6 +481,9 @@ fn get_session_key_with_conn(conn: &Connection) -> Result<[u8; KEY_LEN], String>
     }
 }
 
+/// 校验会话是否处于解锁状态。当前仅测试消费：生产链路经 `get_session_key_with_conn`
+/// 或 `get_session_key` 取密钥时已做同一 `ensure_session_alive` 校验。
+#[cfg(test)]
 pub(crate) fn require_unlocked(conn: &Connection) -> Result<(), String> {
     let config = load_config(conn)?;
     let current = try_system_input_snapshot();

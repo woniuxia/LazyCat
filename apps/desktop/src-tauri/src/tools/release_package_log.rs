@@ -310,6 +310,8 @@ impl RunLogWriter {
         Ok(())
     }
 
+    /// 立即落盘所有待写日志。当前仅测试消费；生产链路依赖定时器与 `finalize` 落盘。
+    #[cfg(test)]
     pub fn flush_all(&self) -> Result<(), PersistenceWarning> {
         let mut state = self
             .inner

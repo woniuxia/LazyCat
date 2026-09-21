@@ -540,6 +540,8 @@ pub(crate) fn touch_manual_session(session_id: &str) -> Result<(), String> {
 }
 
 /// 取消手动会话：复用现有取消语义，停止读取并关闭通道。返回是否取消了仍在运行的会话。
+/// 当前仅测试消费；生产链路一律直调 `cancel_follow_session`（同时覆盖自动跟随会话）。
+#[cfg(test)]
 pub(crate) fn cancel_manual_session(session_id: &str) -> Result<bool, String> {
     cancel_follow_session(session_id)
 }

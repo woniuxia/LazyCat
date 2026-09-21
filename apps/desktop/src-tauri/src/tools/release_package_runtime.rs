@@ -23,8 +23,10 @@ use super::release_package_deploy::{
 use super::release_package_log::{LogLane, PersistenceWarning, RunLogDescriptor, RunLogWriter};
 use super::release_package_log_follow::{
     attach_run_follow, should_auto_follow, shutdown_all as shutdown_follow_sessions,
-    stop_run_follow, RemoteLogEvent, RemoteLogSink, TauriRemoteLogSink,
+    stop_run_follow, RemoteLogSink, TauriRemoteLogSink,
 };
+#[cfg(test)]
+use super::release_package_log_follow::RemoteLogEvent;
 #[cfg(test)]
 use super::release_package_model::ReleasePackageType;
 use super::release_package_model::{

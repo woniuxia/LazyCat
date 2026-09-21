@@ -89,7 +89,7 @@ pub fn scheduler_tick() -> Result<Vec<ReminderDispatch>, String> {
 mod tests {
     use super::helpers::*;
     use super::recurrence::*;
-    use super::reminders::{compute_remind_at, reminder_configs_from_presets};
+    use super::reminders::compute_remind_at;
     use super::types::*;
     use super::*;
     use chrono::{DateTime, Timelike};
