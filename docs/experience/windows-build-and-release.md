@@ -33,4 +33,15 @@
 - PowerShell 缺少 `Get-FileHash` 时使用 .NET SHA256 fallback。
 - 便携包 DLL 同时兼容 `target/release/` 与 `target/release/deps/` 产物位置。
 
+## LNK4099 与 `LINK=/ignore:4099`
+
+vendored OpenSSL（`openssl-src`，MSVC 路径）用 OpenSSL 自带的 `/Zi /Fdossl_static.pdb` 编译，obj 里只记录 PDB 文件名；这些 obj 被打包进 `libopenssl_sys-*.rlib` 后，link.exe 既找不到 PDB 也不在 `target\<profile>\deps\ossl_static.pdb`，于是对每个被引用的 obj 报一次 `LNK4099: PDB 'ossl_static.pdb' was not found … linking object as if no debug info`。该告警无害，只缺少 OpenSSL C 侧调试信息，Rust 侧调试不受影响。
+
+`build-tauri-win.ps1` 与 `release-all-win.ps1` 统一在 VsDevCmd 之后 `set LINK=/ignore:4099` 静音。两个要点：
+
+- rustc 直接调用 `link.exe`，只有 `LINK` 环境变量会被读取；MSVC 的 `CL` 变量仅 cl.exe 读取，设它无效。
+- 该抑制是外科式的，不影响其它链接器诊断（实测 `LNK4098` 等仍会输出）。
+
+已排除的更彻底方案：给 vendored OpenSSL 注入 `CFLAGS=/Z7`（cl 会 `D9025` 用 `/Z7` 覆盖 `/Zi`，链接期 LNK4099 归零），但 `/Z7` 不再产出 `ossl_static.pdb`，而 `openssl-src` 在 MSVC 下固定执行 `nmake install_dev`，OpenSSL makefile 会无条件 `copy.pl ossl_static.pdb`，文件缺失即 `die`（exit 2）导致构建失败 `U1077`。要根治必须 vendor 并修补 `openssl-src`，成本约 32 MB 上游源码与长期跟进，当前不采用。
+
 **使用次数**：0

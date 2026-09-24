@@ -67,7 +67,11 @@ if (Test-Path $strawberryPerl) {
   $env:Path = "$strawberryPerl;$($env:Path)"
   Write-Host "Prepended Strawberry Perl to PATH: $strawberryPerl"
 }
-$cmd = "`"$vsDevCmd`" -arch=x64 && set PATH=$strawberryPerl;%PATH% && pnpm --filter @lazycat/desktop build:tauri"
+# set LINK=/ignore:4099：vendored OpenSSL 以 /Zi /Fdossl_static.pdb 编译，obj 里的 PDB 路径
+# 在打包进 libopenssl_sys-*.rlib 后失效，去重后会对每个 obj 报一次 LNK4099（无害，仅缺
+# OpenSSL C 侧调试信息）。注意 rustc 直接调用 link.exe，只有 LINK 环境变量会被读取，
+# MSVC 的 CL 变量（仅 cl.exe 读取）在此无效。
+$cmd = "`"$vsDevCmd`" -arch=x64 && set PATH=$strawberryPerl;%PATH% && set LINK=/ignore:4099 && pnpm --filter @lazycat/desktop build:tauri"
 cmd /c $cmd
 if ($LASTEXITCODE -ne 0) {
   throw "Tauri build failed with exit code $LASTEXITCODE"
