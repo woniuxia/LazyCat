@@ -102,6 +102,7 @@
 
 .calc-row-active {
   grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   border: 1px solid var(--lc-border);
   border-radius: var(--lc-radius-md);
   background: var(--lc-surface-1);
@@ -152,20 +153,18 @@
 
 .calc-draft-actions {
   display: flex;
-  align-items: center;
   justify-content: flex-end;
-  gap: 16px;
 }
 
-/* Pending preview sits at the start of the actions row; the auto margin keeps
-   the buttons right-aligned when the preview is hidden. It shrinks with an
-   ellipsis so an extreme result can never push the buttons out of view. */
-.calc-draft-actions .calc-result-pending {
-  margin-right: auto;
+/* Pending preview lives inside the input box under the formula; it shrinks
+   with an ellipsis so an extreme result can never widen the box. The 11px
+   inset aligns the "=" with the textarea's inner text padding. */
+.calc-row-active .calc-result-pending {
+  padding-left: 11px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 28px;
+  font-size: 32px;
 }
 
 /* Too short for a usable history viewport: stop owning the scroll and let the

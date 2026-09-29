@@ -21,7 +21,7 @@ describe("CalcDraftPanel", () => {
     expect(listIndex).toBeGreaterThan(actionsIndex);
   });
 
-  it("keeps the pending preview out of the input band and inside the actions row", () => {
+  it("keeps the pending preview inside the input band instead of the actions row", () => {
     const inputBand = panelSource.slice(
       panelSource.indexOf("calc-row calc-row-active"),
       panelSource.indexOf("calc-draft-actions"),
@@ -31,8 +31,8 @@ describe("CalcDraftPanel", () => {
       panelSource.indexOf("calc-draft-list"),
     );
 
-    expect(inputBand).not.toContain("calc-result-pending");
-    expect(actionsRow).toContain("calc-result-pending");
+    expect(inputBand).toContain("calc-result-pending");
+    expect(actionsRow).not.toContain("calc-result-pending");
   });
 
   it("keeps the panel height-bounded so the input band cannot scroll away", () => {

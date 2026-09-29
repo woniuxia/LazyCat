@@ -96,10 +96,10 @@
 }
 
 /* The ≤1000px rules above stack each history row's result under its expression,
-   and the pending preview lives in the actions row below the input, so the fixed
-   top band is shorter than when the preview sat beside the input. The calc
-   short-window threshold deliberately keeps the conservative 620px from that
-   earlier tuning; retuning it to 560px needs its own short-window verification. */
+   and the pending preview adds a line inside the input box, so the fixed top band
+   is taller than the 560px baseline assumes. The calc short-window threshold keeps
+   the 620px from the earlier tuning; retuning it needs its own short-window
+   verification. */
 @media (max-width: 1000px) and (max-height: 620px) {
   .calc-draft {
     flex: 0 0 auto;

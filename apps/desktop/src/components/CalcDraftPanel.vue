@@ -10,11 +10,11 @@
         @update:model-value="onInput"
         @keydown.enter.exact.prevent="onCalcEnter"
       />
-    </div>
-    <div class="calc-draft-actions">
       <div v-if="calcCurrentPreview" class="calc-result calc-result-pending">
         = {{ calcCurrentPreview }}
       </div>
+    </div>
+    <div class="calc-draft-actions">
       <el-space>
         <el-button type="primary" @click="onCalcEnter">计算并复制</el-button>
         <el-button @click="clearCalcHistory">清空历史</el-button>
