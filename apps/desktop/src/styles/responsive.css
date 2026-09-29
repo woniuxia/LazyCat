@@ -95,9 +95,11 @@
   }
 }
 
-/* The ≤1000px rules above stack the calc preview under the input, making the
-   fixed top band ~46px taller. Raise the calc short-window threshold to match,
-   so the history still keeps its 120px floor instead of overflowing the grid. */
+/* The ≤1000px rules above stack each history row's result under its expression,
+   and the pending preview lives in the actions row below the input, so the fixed
+   top band is shorter than when the preview sat beside the input. The calc
+   short-window threshold deliberately keeps the conservative 620px from that
+   earlier tuning; retuning it to 560px needs its own short-window verification. */
 @media (max-width: 1000px) and (max-height: 620px) {
   .calc-draft {
     flex: 0 0 auto;

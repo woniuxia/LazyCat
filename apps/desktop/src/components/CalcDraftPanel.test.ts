@@ -21,6 +21,20 @@ describe("CalcDraftPanel", () => {
     expect(listIndex).toBeGreaterThan(actionsIndex);
   });
 
+  it("keeps the pending preview out of the input band and inside the actions row", () => {
+    const inputBand = panelSource.slice(
+      panelSource.indexOf("calc-row calc-row-active"),
+      panelSource.indexOf("calc-draft-actions"),
+    );
+    const actionsRow = panelSource.slice(
+      panelSource.indexOf("calc-draft-actions"),
+      panelSource.indexOf("calc-draft-list"),
+    );
+
+    expect(inputBand).not.toContain("calc-result-pending");
+    expect(actionsRow).toContain("calc-result-pending");
+  });
+
   it("keeps the panel height-bounded so the input band cannot scroll away", () => {
     const rule = cssRule(panelsCss, ".calc-draft");
 
