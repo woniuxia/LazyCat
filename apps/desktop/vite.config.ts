@@ -13,14 +13,6 @@ export default defineConfig({
       resolvers: [ElementPlusResolver({ importStyle: false })],
     }),
   ],
-  resolve: {
-    alias: {
-      "frappe-gantt/dist/frappe-gantt.css": resolve(
-        __dirname,
-        "node_modules/frappe-gantt/dist/frappe-gantt.css",
-      ),
-    },
-  },
   server: {
     port: 5173,
     strictPort: true,
