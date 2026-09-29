@@ -103,28 +103,23 @@
   color: var(--lc-text);
 }
 
-/* Pinned tabs: no close button, no space reserved */
-.tabbar-item-close-placeholder {
-  display: none;
-}
-
 /* ---------- Pinned Group ---------- */
 
 .tabbar-item-pin {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
   width: 12px;
   height: 12px;
-  margin-right: 4px;
-  flex-shrink: 0;
   color: var(--lc-text-muted);
-  transition: color var(--lc-duration) var(--lc-ease);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--lc-duration) var(--lc-ease);
 }
 
 .tabbar-item:hover .tabbar-item-pin {
-  color: var(--lc-text);
-}
-
-.tabbar-item.is-active .tabbar-item-pin {
-  color: var(--lc-accent);
+  opacity: 1;
 }
 
 .tabbar-group-divider {

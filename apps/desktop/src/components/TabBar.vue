@@ -10,14 +10,13 @@
         @mousedown.middle.prevent="onMiddleClick(tab)"
         @contextmenu.prevent="onContextMenu($event, tab)"
       >
+        <span class="tabbar-item-label">{{ tab.name }}</span>
         <svg class="tabbar-item-pin" viewBox="0 0 16 16" aria-hidden="true">
           <g transform="rotate(45 8 8)">
             <rect x="5" y="1.5" width="6" height="6.5" rx="1.6" fill="currentColor" />
             <rect x="7.25" y="8" width="1.5" height="6" rx="0.75" fill="currentColor" />
           </g>
         </svg>
-        <span class="tabbar-item-label">{{ tab.name }}</span>
-        <span class="tabbar-item-close-placeholder" />
       </div>
       <span v-if="pinnedTabs.length && normalTabs.length" class="tabbar-group-divider" />
       <div
