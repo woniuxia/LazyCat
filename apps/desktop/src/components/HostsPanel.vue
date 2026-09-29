@@ -44,6 +44,17 @@
           </button>
         </div>
 
+        <!-- 切回上一个使用过的配置（互切） -->
+        <button
+          v-if="lastProfileName"
+          class="hosts-toggle-last"
+          :disabled="activating"
+          @click="toggleToLastProfile"
+        >
+          <el-icon><Sort /></el-icon>
+          <span class="hosts-toggle-last-name">切回：{{ lastProfileName }}</span>
+        </button>
+
         <div class="hosts-list-header">
           <span class="hosts-list-title">配置列表</span>
           <span class="hosts-list-count">{{ filteredProfiles.length }} 个</span>
@@ -82,6 +93,16 @@
                 <span>{{ formatRelativeTime(profile.updatedAt) }}</span>
               </div>
             </div>
+            <el-tooltip v-if="!profile.enabled" content="设为当前配置" placement="top">
+              <button
+                class="hosts-card-activate"
+                :class="{ 'is-loading': quickActivatingId === profile.id }"
+                :disabled="quickActivatingId !== null"
+                @click.stop="quickActivateProfile(profile)"
+              >
+                <el-icon><Select /></el-icon>
+              </button>
+            </el-tooltip>
             <el-icon class="hosts-drag-handle"><Rank /></el-icon>
           </div>
 
@@ -309,10 +330,13 @@ import {
   DocumentCopy,
   EditPen,
   Lock,
+  Sort,
 } from "@element-plus/icons-vue";
 import Sortable from "sortablejs";
+import { listen } from "@tauri-apps/api/event";
 import { useListSearch } from "../composables/useListSearch";
 import { useToolInvoke } from "../composables/useToolInvoke";
+import { APP_EVENTS } from "../bridge/events";
 import type { HostsProfile, HostsBackupEntry } from "../types";
 
 // --- state ---
@@ -338,6 +362,11 @@ const isEditorReadonly = ref(true);
 const editingProfileId = ref<number | null>(null);
 // 系统 hosts 与激活 profile 不一致时显示的 banner 文案
 const consistencyWarning = ref("");
+// 上一个使用过的非当前配置名；互切/切回按钮的目标
+const lastProfileName = ref("");
+// 卡片 hover 快捷激活进行中的 profile id
+const quickActivatingId = ref<number | null>(null);
+let hostsAppliedUnlisten: (() => void) | null = null;
 // --- loading flags ---
 const { loading: saving, invoke: invokeSaveRaw } = useToolInvoke();
 const { loading: activating, invokeWithLoading: invokeActivating } = useToolInvoke();
@@ -509,6 +538,23 @@ async function loadBackupList() {
   if (data) backupList.value = Array.isArray(data) ? data : [];
 }
 
+async function loadLastProfile() {
+  // 「上一个配置」读取失败不打扰用户，仅表现为切回按钮暂不展示。
+  const data = await invokeSilent<{ name?: string | null }>("tool:hosts:last-profile", {});
+  lastProfileName.value = data?.name ?? "";
+}
+
+/**
+ * 激活成功后的统一刷新收口：列表、一致性 banner、切回目标、按需备份列表。
+ */
+async function applyActivationRefresh(successMessage: string) {
+  await loadHostsProfiles();
+  await verifyConsistency();
+  await loadLastProfile();
+  if (backupExpanded.value.length > 0) await loadBackupList();
+  ElMessage.success(successMessage);
+}
+
 // --- actions ---
 function pickHosts(profile: HostsProfile) {
   hostsName.value = profile.name;
@@ -613,10 +659,39 @@ async function activateContextProfile() {
     { errorPrefix: "激活失败：" },
   );
   if (!activated) return;
-  await loadHostsProfiles();
-  await verifyConsistency();
-  if (backupExpanded.value.length > 0) await loadBackupList();
-  ElMessage.success(`已将 "${target.name}" 设为当前 hosts 配置`);
+  await applyActivationRefresh(`已将 "${target.name}" 设为当前 hosts 配置`);
+}
+
+/**
+ * 快捷切换路径（卡片 hover 按钮、切回按钮）：始终使用已保存版本激活，
+ * 不经过编辑器 dirty 检测，也不弹确认框。
+ */
+async function quickActivateProfile(profile: HostsProfile) {
+  if (profile.enabled || quickActivatingId.value !== null) return;
+  quickActivatingId.value = profile.id;
+  try {
+    const activated = await invokeActivating<Record<string, unknown>>(
+      "tool:hosts:activate",
+      { profileName: profile.name },
+      { errorPrefix: "激活失败：" },
+    );
+    if (!activated) return;
+    await applyActivationRefresh(`已将 "${profile.name}" 设为当前 hosts 配置`);
+  } finally {
+    quickActivatingId.value = null;
+  }
+}
+
+async function toggleToLastProfile() {
+  const target = lastProfileName.value;
+  if (!target || activating.value) return;
+  const activated = await invokeActivating<Record<string, unknown>>(
+    "tool:hosts:activate",
+    { profileName: target },
+    { errorPrefix: "激活失败：" },
+  );
+  if (!activated) return;
+  await applyActivationRefresh(`已将 "${target}" 设为当前 hosts 配置`);
 }
 
 async function cloneContextProfile() {
@@ -841,10 +916,7 @@ async function activateHosts() {
     { errorPrefix: "激活失败：" },
   );
   if (!activated) return;
-  await loadHostsProfiles();
-  await verifyConsistency();
-  if (backupExpanded.value.length > 0) await loadBackupList();
-  ElMessage.success(`已将 "${trimmedName}" 设为当前 hosts 配置`);
+  await applyActivationRefresh(`已将 "${trimmedName}" 设为当前 hosts 配置`);
 }
 
 async function deleteHosts() {
@@ -1036,9 +1108,20 @@ onMounted(async () => {
   loadActiveProfileToEditor();
   await checkAdminAccess();
   await loadBackupList();
+  await loadLastProfile();
   await verifyConsistency();
   await nextTick();
   initSortable();
+  try {
+    // Spotlight / 托盘发起的切换同步刷新面板状态，避免列表与实际生效配置脱节
+    hostsAppliedUnlisten = await listen(APP_EVENTS.HOSTS_APPLIED, async () => {
+      await loadHostsProfiles();
+      await loadLastProfile();
+      await verifyConsistency();
+    });
+  } catch {
+    /* ignore in non-Tauri env */
+  }
 });
 
 onBeforeUnmount(() => {
@@ -1046,6 +1129,8 @@ onBeforeUnmount(() => {
     sortableInstance.destroy();
     sortableInstance = null;
   }
+  hostsAppliedUnlisten?.();
+  hostsAppliedUnlisten = null;
 });
 </script>
 
@@ -1174,6 +1259,45 @@ onBeforeUnmount(() => {
   height: 14px;
 }
 
+/* 切回按钮（互切上一个配置） */
+.hosts-toggle-last {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  background: var(--lc-surface-0);
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-md);
+  color: var(--lc-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all var(--lc-duration) var(--lc-ease);
+}
+
+.hosts-toggle-last:hover:not(:disabled) {
+  border-color: var(--lc-border-active);
+  background: var(--lc-surface-2);
+  color: var(--lc-text);
+}
+
+.hosts-toggle-last:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.hosts-toggle-last .el-icon {
+  flex-shrink: 0;
+  font-size: 14px;
+  color: var(--lc-accent);
+}
+
+.hosts-toggle-last-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* List Header */
 .hosts-list-header {
   display: flex;
@@ -1207,6 +1331,41 @@ onBeforeUnmount(() => {
 .hosts-profile-list.is-loading {
   opacity: 0.6;
   pointer-events: none;
+}
+
+/* 卡片 hover 快捷激活按钮：占位宽度固定，仅透明度切换，避免 hover 时布局抖动 */
+.hosts-card-activate {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-md);
+  color: var(--lc-text-muted);
+  font-size: 14px;
+  cursor: pointer;
+  opacity: 0;
+  transition: all var(--lc-duration) var(--lc-ease);
+}
+
+.hosts-profile-card:hover .hosts-card-activate,
+.hosts-card-activate:focus-visible,
+.hosts-card-activate.is-loading {
+  opacity: 1;
+}
+
+.hosts-card-activate:hover:not(:disabled) {
+  border-color: var(--lc-success);
+  color: var(--lc-success);
+  background: var(--lc-surface-2);
+}
+
+.hosts-card-activate:disabled {
+  cursor: not-allowed;
 }
 
 /* Profile Card */

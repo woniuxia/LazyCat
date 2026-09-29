@@ -25,6 +25,7 @@ const ACTIONS: &[&str] = &[
     "backup_list",
     "backup_restore",
     "backup_delete",
+    "last_profile",
 ];
 
 #[cfg(test)]
@@ -47,6 +48,7 @@ pub fn execute(action: &str, payload: &Value) -> Result<Value, String> {
         "backup_list" => hosts_backup_list(),
         "backup_restore" => hosts_backup_restore(payload),
         "backup_delete" => hosts_backup_delete(payload),
+        "last_profile" => hosts_last_profile(),
         _ => Err(format!("unsupported hosts action: {action}")),
     }
 }
@@ -221,6 +223,9 @@ fn hosts_delete(payload: &Value) -> Result<Value, String> {
     let affected = conn
         .execute("DELETE FROM hosts_profiles WHERE name = ?1", params![name])
         .map_err(|e| format!("delete hosts profile failed: {e}"))?;
+    if affected > 0 {
+        clear_last_profile_if_matches_with_conn(&conn, name)?;
+    }
     Ok(json!({
         "ok": true,
         "wasActive": was_active,
@@ -261,9 +266,118 @@ enum EnabledProfile<'a> {
     Name(&'a str),
 }
 
-struct HostsActivation {
-    backup_path: PathBuf,
-    digest: String,
+pub(crate) struct HostsActivation {
+    pub(crate) backup_path: PathBuf,
+    pub(crate) digest: String,
+}
+
+/// user_settings 中记录「上一个使用过的配置名」的键，供面板互切按钮与托盘
+/// 「切回」项使用。
+const LAST_PROFILE_SETTING_KEY: &str = "hosts_last_profile_name";
+
+/// 是否应把 `previous_enabled`（激活目标前处于当前状态的配置名）记为「上一个配置」。
+/// 重复激活同一条配置时不能覆盖已有的切回目标，否则 A↔B 互切会退化。
+fn should_record_last_profile(previous_enabled: Option<&str>, target: &str) -> bool {
+    match previous_enabled {
+        Some(previous) => previous != target,
+        None => false,
+    }
+}
+
+fn set_last_profile_with_conn(conn: &Connection, name: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO user_settings(key, value, updated_at) VALUES(?1, ?2, CURRENT_TIMESTAMP)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP",
+        params![LAST_PROFILE_SETTING_KEY, name],
+    )
+    .map_err(|e| format!("record last hosts profile failed: {e}"))?;
+    Ok(())
+}
+
+pub(crate) fn get_last_profile_with_conn(conn: &Connection) -> Result<Option<String>, String> {
+    let stored: Option<String> = conn
+        .query_row(
+            "SELECT value FROM user_settings WHERE key = ?1",
+            [LAST_PROFILE_SETTING_KEY],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("read last hosts profile failed: {e}"))?;
+    let Some(name) = stored else {
+        return Ok(None);
+    };
+    // 配置可能已被删除；残留指向不存在配置的记录按无「上一个配置」处理。
+    let exists: i64 = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM hosts_profiles WHERE name = ?1)",
+            [&name],
+            |row| row.get(0),
+        )
+        .map_err(|e| format!("verify last hosts profile failed: {e}"))?;
+    if exists == 1 {
+        Ok(Some(name))
+    } else {
+        Ok(None)
+    }
+}
+
+/// 清除指向已删除配置的「上一个配置」记录；其他配置不受影响。
+fn clear_last_profile_if_matches_with_conn(conn: &Connection, name: &str) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM user_settings WHERE key = ?1 AND value = ?2",
+        params![LAST_PROFILE_SETTING_KEY, name],
+    )
+    .map_err(|e| format!("clear last hosts profile failed: {e}"))?;
+    Ok(())
+}
+
+fn hosts_last_profile() -> Result<Value, String> {
+    let conn = db_conn()?;
+    let name = get_last_profile_with_conn(&conn)?;
+    Ok(json!({ "name": name }))
+}
+
+pub(crate) fn get_last_profile_name() -> Result<Option<String>, String> {
+    let conn = db_conn()?;
+    get_last_profile_with_conn(&conn)
+}
+
+pub(crate) fn find_profile_id_by_name(name: &str) -> Result<Option<i64>, String> {
+    let conn = db_conn()?;
+    conn.query_row(
+        "SELECT id FROM hosts_profiles WHERE name = ?1",
+        [name],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|e| format!("query hosts profile id failed: {e}"))
+}
+
+/// 供托盘菜单等非前端入口按配置 ID 执行完整激活链路（备份 → 写入 → 校验 → 更新标记）。
+pub(crate) fn activate_profile_by_id(id: i64) -> Result<HostsActivation, String> {
+    let conn = db_conn()?;
+    let (profile_name, content) = load_action_target_with_conn(&conn, id)?
+        .ok_or_else(|| format!("Hosts 配置不存在: id={id}"))?;
+    activate_hosts_profile(&conn, &profile_name, &content, EnabledProfile::Id(id))
+}
+
+/// 托盘菜单使用的配置摘要：按启用状态与手动排序返回（与面板列表一致）。
+pub(crate) fn list_profile_summaries() -> Result<Vec<(i64, String, bool)>, String> {
+    let conn = db_conn()?;
+    let mut stmt = conn
+        .prepare("SELECT id, name, enabled FROM hosts_profiles ORDER BY enabled DESC, sort_order ASC, id ASC")
+        .map_err(|e| format!("prepare hosts summaries failed: {e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)? == 1,
+            ))
+        })
+        .map_err(|e| format!("query hosts summaries failed: {e}"))?;
+    rows.collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("read hosts summaries failed: {e}"))
 }
 
 fn activate_hosts_profile(
@@ -286,6 +400,18 @@ fn activate_hosts_profile(
         .map_err(|e| format!("verify hosts write failed: {e}"))?;
     if !normalized_hosts_content_matches(&actual, content) {
         return Err("hosts 文件写入后校验失败".into());
+    }
+    // 在清零启用标记前记录「上一个配置」，作为互切/切回的目标。
+    let previous_enabled: Option<String> = conn
+        .query_row(
+            "SELECT name FROM hosts_profiles WHERE enabled = 1 LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("read previous enabled profile failed: {e}"))?;
+    if should_record_last_profile(previous_enabled.as_deref(), profile_name) {
+        set_last_profile_with_conn(conn, previous_enabled.as_deref().expect("checked above"))?;
     }
     conn.execute("UPDATE hosts_profiles SET enabled = 0", [])
         .map_err(|e| format!("disable previous profiles failed: {e}"))?;
@@ -682,5 +808,15 @@ mod tests {
             validate_hosts_activation_content("").unwrap_err(),
             "Hosts profile content is empty."
         );
+    }
+
+    #[test]
+    fn last_profile_recording_skips_reactivating_same_profile() {
+        // 激活 B（当前为 A）→ 记录 A 为切回目标
+        assert!(should_record_last_profile(Some("A"), "B"));
+        // 重复激活当前配置 → 不覆盖切回目标
+        assert!(!should_record_last_profile(Some("A"), "A"));
+        // 无当前配置（如恢复备份后）→ 保留既有切回目标
+        assert!(!should_record_last_profile(None, "B"));
     }
 }

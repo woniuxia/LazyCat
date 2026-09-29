@@ -16,8 +16,10 @@ export const APP_EVENTS = {
   QUICK_CAPTURE_RESET: "quick-capture-reset",
   /** Rust -> Spotlight 窗口：重置查询 */
   SPOTLIGHT_RESET: "spotlight-reset",
-  /** 仅前端：Spotlight 窗口 -> 主窗口 payload { name: string } */
+  /** 仅前端：Spotlight 窗口 -> 主窗口 payload { name: string }；Rust 托盘切换后也会携带 { name, source: "tray" } 发出 */
   HOSTS_APPLIED: "hosts-applied",
+  /** Rust -> 主窗口：托盘切换 Hosts 配置失败 payload { name?: string, error: string } */
+  HOSTS_APPLY_FAILED: "hosts-apply-failed",
   /** Rust -> 启动诊断的窗口：访问链路诊断运行快照 */
   ACCESS_PATH_DIAGNOSIS_SNAPSHOT: "access-path-diagnosis://snapshot",
   RELEASE_PACKAGE_LOG: "release-package://log",

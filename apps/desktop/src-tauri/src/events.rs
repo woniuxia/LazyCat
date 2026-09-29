@@ -15,6 +15,8 @@ pub const EVENT_ACTION_CENTER_DISPATCH_REQUEST: &str = "action-center://dispatch
 pub const EVENT_REFERENCE_CARD_INIT: &str = "reference-card://init";
 pub const EVENT_ACTION_CENTER_COMBINATION_RUN_UPDATED: &str =
     "action-center://combination-run-updated";
+pub const EVENT_HOSTS_APPLIED: &str = "hosts-applied";
+pub const EVENT_HOSTS_APPLY_FAILED: &str = "hosts-apply-failed";
 
 /// 供契约对账测试使用；由具名常量引用组成，无双写漂移。
 #[cfg(test)]
@@ -35,4 +37,6 @@ pub const ALL: &[&str] = &[
     EVENT_ACTION_CENTER_DISPATCH_REQUEST,
     EVENT_REFERENCE_CARD_INIT,
     EVENT_ACTION_CENTER_COMBINATION_RUN_UPDATED,
+    EVENT_HOSTS_APPLIED,
+    EVENT_HOSTS_APPLY_FAILED,
 ];

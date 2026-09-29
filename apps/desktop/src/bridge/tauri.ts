@@ -317,6 +317,7 @@ const CHANNEL_MAP: Record<string, { domain: string; action: string }> = {
   "tool:hosts:backup-list": { domain: "hosts", action: "backup_list" },
   "tool:hosts:backup-restore": { domain: "hosts", action: "backup_restore" },
   "tool:hosts:backup-delete": { domain: "hosts", action: "backup_delete" },
+  "tool:hosts:last-profile": { domain: "hosts", action: "last_profile" },
   "tool:manuals:list": { domain: "manuals", action: "list" },
   "tool:settings:get": { domain: "settings", action: "get" },
   "tool:settings:set": { domain: "settings", action: "set" },

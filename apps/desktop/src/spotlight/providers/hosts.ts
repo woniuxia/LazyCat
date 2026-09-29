@@ -68,7 +68,7 @@ async function defaultAction(
     }
     return {
       closeSpotlight: true,
-      toast: { message: `已切换到 ${profileName}（可在 Hosts 工具撤销）`, type: "success" },
+      toast: { message: `已切换到 ${profileName}`, type: "success" },
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -78,7 +78,7 @@ async function defaultAction(
 
 function buildActions() {
   return [
-    { id: "activate", label: "应用 profile", icon: "check", shortcut: "Enter" },
+    { id: "activate", label: "设为当前配置", icon: "check", shortcut: "Enter" },
     { id: "copy_content", label: "仅复制内容（不应用）", icon: "copy" },
     { id: "open_hosts", label: "跳转到 Hosts 工具", icon: "external" },
   ];

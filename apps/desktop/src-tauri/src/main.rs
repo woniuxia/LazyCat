@@ -8,6 +8,7 @@ mod manual_server;
 mod reference_card;
 mod shortcuts;
 mod tools;
+mod tray;
 mod window_manager;
 
 #[cfg(windows)]
@@ -17,8 +18,6 @@ pub(crate) use window_manager::{
 };
 
 use tauri::{
-    menu::{Menu, MenuItem},
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::PageLoadEvent,
     Emitter, Manager, RunEvent,
 };
@@ -304,36 +303,7 @@ fn main() {
                 }
             }
 
-            let show_item = MenuItem::with_id(app, "show", "显示", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
-            TrayIconBuilder::new()
-                .icon(app.default_window_icon().expect("app icon missing").clone())
-                .menu(&menu)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "show" => {
-                        window_manager::reveal_main_window(app);
-                        if let Some(window) = app.get_webview_window("main") {
-                            let _ = window.emit(EVENT_MAIN_WINDOW_TOGGLE, json!({}));
-                        }
-                    }
-                    "quit" => {
-                        app.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        let app = tray.app_handle();
-                        window_manager::handle_main_window_shortcut(app, "toggle");
-                    }
-                })
-                .build(app)?;
+            tray::init_tray(app.handle())?;
 
             // 启动待办调度线程（周期实例生成 + 到期提醒派发）
             if let Err(error) = tools::action_center::recover_interrupted_dispatches() {

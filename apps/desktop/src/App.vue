@@ -106,6 +106,7 @@ const isTauriEnv = typeof window !== "undefined" && "__TAURI_INTERNALS__" in win
 const appWindow = isTauriEnv ? getCurrentWindow() : null;
 let mainWindowToggleUnlisten: UnlistenFn | null = null;
 let hostsAppliedUnlisten: UnlistenFn | null = null;
+let hostsApplyFailedUnlisten: UnlistenFn | null = null;
 
 const sidebarItems: SidebarItem[] = getSidebarItems();
 const allTools = getAllTools();
@@ -480,12 +481,14 @@ onMounted(async () => {
   try {
     hostsAppliedUnlisten = await listen<{ name: string }>(APP_EVENTS.HOSTS_APPLIED, (event) => {
       const name = event.payload?.name ?? "";
-      ElMessage.success(
-        name
-          ? `已应用 Hosts 配置：${name}（可在 Hosts 工具撤销）`
-          : "已应用 Hosts 配置（可在 Hosts 工具撤销）",
-      );
+      ElMessage.success(name ? `已切换 Hosts 配置：${name}` : "已切换 Hosts 配置");
     });
+    hostsApplyFailedUnlisten = await listen<{ name?: string; error: string }>(
+      APP_EVENTS.HOSTS_APPLY_FAILED,
+      (event) => {
+        ElMessage.error(`切换 Hosts 配置失败：${event.payload?.error ?? "未知错误"}`);
+      },
+    );
   } catch {
     /* ignore in non-Tauri env */
   }
@@ -499,6 +502,8 @@ onBeforeUnmount(() => {
   mainWindowToggleUnlisten = null;
   hostsAppliedUnlisten?.();
   hostsAppliedUnlisten = null;
+  hostsApplyFailedUnlisten?.();
+  hostsApplyFailedUnlisten = null;
   stopNavigationHandoffListeners();
   disposeClipboardListener();
   navigationHandoff.reset();
