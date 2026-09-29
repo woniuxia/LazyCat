@@ -165,7 +165,7 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 20px;
+  font-size: 28px;
 }
 
 /* Too short for a usable history viewport: stop owning the scroll and let the
