@@ -1,3 +1,5 @@
+import type { CalcDraftEntry } from "../types";
+
 export interface CalcResult {
   rawValue: string;
   displayValue: string;
@@ -52,4 +54,8 @@ export function getCalcPreview(input: string): string {
   } catch {
     return "";
   }
+}
+
+export function sortCalcEntriesNewestFirst(entries: CalcDraftEntry[]): CalcDraftEntry[] {
+  return [...entries].sort((a, b) => b.createdAt - a.createdAt || b.id - a.id);
 }

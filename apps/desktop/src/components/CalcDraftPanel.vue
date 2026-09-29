@@ -21,7 +21,7 @@
     <div class="calc-draft-list">
       <el-empty v-if="!calcHistory.length" description="暂无计算记录，输入公式后按回车" />
       <div
-        v-for="item in calcHistory"
+        v-for="item in calcHistoryDescending"
         :key="item.id"
         class="calc-row calc-row-history"
         tabindex="0"
@@ -43,7 +43,7 @@ import { computed, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 import type { CalcDraftEntry } from "../types";
 import { getSettingJson, setSettingJson } from "../composables/useSettings";
-import { calculateExpression, getCalcPreview } from "../utils/calc";
+import { calculateExpression, getCalcPreview, sortCalcEntriesNewestFirst } from "../utils/calc";
 
 const CALC_DRAFT_HISTORY_KEY = "calc_draft_history";
 const MAX_CALC_HISTORY = 200;
@@ -52,6 +52,9 @@ const calcCurrentInput = ref("");
 const calcHistory = ref<CalcDraftEntry[]>([]);
 
 const calcCurrentPreview = computed(() => getCalcPreview(calcCurrentInput.value));
+
+// 存储按时间正序累积（slice(-MAX) 裁剪最旧），列表展示按时间倒序、最新在最上
+const calcHistoryDescending = computed(() => sortCalcEntriesNewestFirst(calcHistory.value));
 
 // Load history from settings on init
 calcHistory.value = loadCalcHistoryFromStorage();

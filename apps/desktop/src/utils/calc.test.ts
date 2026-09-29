@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
+import type { CalcDraftEntry } from "../types";
 import {
   calculateExpression,
   formatCalcResult,
   getCalcPreview,
   normalizeCalcExpression,
+  sortCalcEntriesNewestFirst,
 } from "./calc";
+
+function makeEntry(id: number, createdAt: number): CalcDraftEntry {
+  return {
+    id,
+    expression: `${id}+1`,
+    resultRaw: String(id + 1),
+    resultDisplay: String(id + 1),
+    createdAt,
+  };
+}
 
 describe("normalizeCalcExpression", () => {
   it("strips thousand separators", () => {
@@ -82,5 +94,24 @@ describe("formatCalcResult", () => {
   it("uses zh-CN locale grouping", () => {
     expect(formatCalcResult(1234567)).toBe("1,234,567");
     expect(formatCalcResult(1.5)).toBe("1.5");
+  });
+});
+
+describe("sortCalcEntriesNewestFirst", () => {
+  it("orders chronological input newest-first", () => {
+    const entries = [makeEntry(1, 1000), makeEntry(2, 2000), makeEntry(3, 3000)];
+    expect(sortCalcEntriesNewestFirst(entries).map((e) => e.id)).toEqual([3, 2, 1]);
+  });
+
+  it("keeps an empty list and a single entry as-is", () => {
+    expect(sortCalcEntriesNewestFirst([])).toEqual([]);
+    expect(sortCalcEntriesNewestFirst([makeEntry(1, 500)]).map((e) => e.id)).toEqual([1]);
+  });
+
+  it("breaks createdAt ties by id descending without mutating the input", () => {
+    const entries = [makeEntry(1, 1000), makeEntry(2, 1000), makeEntry(3, 500)];
+    const sorted = sortCalcEntriesNewestFirst(entries);
+    expect(sorted.map((e) => e.id)).toEqual([2, 1, 3]);
+    expect(entries.map((e) => e.id)).toEqual([1, 2, 3]);
   });
 });
