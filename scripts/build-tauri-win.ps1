@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 Write-Warning "This command builds a Windows NSIS installer. For the default lite portable zip, run: pnpm package:win"
 
