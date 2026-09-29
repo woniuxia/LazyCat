@@ -12,11 +12,14 @@
       v-if="showTabBar"
       :tabs="allTabs"
       :active-id="activeTool"
+      :home-id="HOME_ID"
       @select="onTabSelect"
       @close="closeTab"
       @close-others="closeOthers"
       @close-left="closeToLeft"
       @close-right="closeToRight"
+      @pin="pinTab"
+      @unpin="unpinTab"
     >
       <template #actions>
         <button class="tab-bar-new-btn" @click="focusSearch">
@@ -108,8 +111,18 @@ const sidebarItems: SidebarItem[] = getSidebarItems();
 const allTools = getAllTools();
 const allToolMap = getAllToolMap();
 
-const { openTabs, activeTabId, openTab, closeTab, closeOthers, closeToLeft, closeToRight } =
-  useTabs();
+const {
+  openTabs,
+  activeTabId,
+  openTab,
+  closeTab,
+  closeOthers,
+  closeToLeft,
+  closeToRight,
+  pinTab,
+  unpinTab,
+  restorePinnedTabs,
+} = useTabs();
 const activeTool = activeTabId;
 const hotkeyInput = ref("");
 const snippetsHotkeyInput = ref("");
@@ -369,6 +382,7 @@ onMounted(async () => {
   await initSettings();
   await ensureInboxCaptureConsent();
   await loadFavoritesFromStorage();
+  restorePinnedTabs((id) => (isRealToolId(id) ? getToolName(id) : undefined));
   loadMenuVisibility();
   const savedHotkey = getSetting("hotkey") ?? "";
   hotkeyInput.value = savedHotkey;

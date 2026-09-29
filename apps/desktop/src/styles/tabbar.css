@@ -108,6 +108,34 @@
   display: none;
 }
 
+/* ---------- Pinned Group ---------- */
+
+.tabbar-item-pin {
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  flex-shrink: 0;
+  color: var(--lc-text-muted);
+  transition: color var(--lc-duration) var(--lc-ease);
+}
+
+.tabbar-item:hover .tabbar-item-pin {
+  color: var(--lc-text);
+}
+
+.tabbar-item.is-active .tabbar-item-pin {
+  color: var(--lc-accent);
+}
+
+.tabbar-group-divider {
+  width: 1px;
+  height: 18px;
+  margin: 0 6px;
+  background: var(--lc-border);
+  flex-shrink: 0;
+  align-self: center;
+}
+
 /* ---------- Context Menu ---------- */
 
 .tabbar-context-menu {

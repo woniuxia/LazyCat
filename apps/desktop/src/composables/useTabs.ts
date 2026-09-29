@@ -1,10 +1,34 @@
 import { ref, type Ref } from "vue";
 import type { TabItem } from "../types/tabs";
+import { getSettingJson, setSettingJson } from "./useSettings";
+
+const PINNED_TABS_SETTING_KEY = "pinned_tabs";
 
 const HOME_TAB: TabItem = { id: "home", name: "首页", pinned: true };
 
 const openTabs: Ref<TabItem[]> = ref([{ ...HOME_TAB }]);
 const activeTabId = ref("home");
+
+// 固定区与普通区的分界：固定标签连续排在最前（首页之后），其后是普通标签
+function moveToGroupBoundary(tab: TabItem): void {
+  const idx = openTabs.value.indexOf(tab);
+  if (idx >= 0) openTabs.value.splice(idx, 1);
+  let insertAt = 0;
+  while (insertAt < openTabs.value.length && openTabs.value[insertAt].pinned) {
+    insertAt += 1;
+  }
+  openTabs.value.splice(insertAt, 0, tab);
+}
+
+function persistPinnedTabs(): void {
+  // 首页是系统固定标签，不参与持久化；写盘失败仅影响下次启动恢复，本次内存状态已生效
+  setSettingJson(
+    PINNED_TABS_SETTING_KEY,
+    openTabs.value
+      .filter((t) => t.pinned && t.id !== HOME_TAB.id)
+      .map((t) => t.id),
+  );
+}
 
 export function useTabs() {
   function openTab(id: string, name: string) {
@@ -64,6 +88,34 @@ export function useTabs() {
     }
   }
 
+  function pinTab(id: string) {
+    const tab = openTabs.value.find((t) => t.id === id);
+    if (!tab || tab.pinned) return;
+    tab.pinned = true;
+    moveToGroupBoundary(tab);
+    persistPinnedTabs();
+  }
+
+  function unpinTab(id: string) {
+    const tab = openTabs.value.find((t) => t.id === id);
+    if (!tab || !tab.pinned || tab.id === HOME_TAB.id) return;
+    tab.pinned = false;
+    moveToGroupBoundary(tab);
+    persistPinnedTabs();
+  }
+
+  function restorePinnedTabs(resolveTabName: (id: string) => string | undefined): void {
+    const ids = getSettingJson<string[]>(PINNED_TABS_SETTING_KEY, []);
+    if (!Array.isArray(ids)) return;
+    for (const id of ids) {
+      if (typeof id !== "string" || id === HOME_TAB.id) continue;
+      if (openTabs.value.some((t) => t.id === id)) continue;
+      const name = resolveTabName(id);
+      if (name === undefined) continue;
+      openTabs.value.push({ id, name, pinned: true });
+    }
+  }
+
   return {
     openTabs,
     activeTabId,
@@ -72,5 +124,8 @@ export function useTabs() {
     closeOthers,
     closeToLeft,
     closeToRight,
+    pinTab,
+    unpinTab,
+    restorePinnedTabs,
   };
 }
