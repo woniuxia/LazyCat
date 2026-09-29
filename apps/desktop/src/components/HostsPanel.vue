@@ -93,16 +93,18 @@
                 <span>{{ formatRelativeTime(profile.updatedAt) }}</span>
               </div>
             </div>
-            <el-tooltip v-if="!profile.enabled" content="设为当前配置" placement="top">
-              <button
-                class="hosts-card-activate"
-                :class="{ 'is-loading': quickActivatingId === profile.id }"
-                :disabled="quickActivatingId !== null"
-                @click.stop="quickActivateProfile(profile)"
-              >
-                <el-icon><Select /></el-icon>
-              </button>
-            </el-tooltip>
+            <button
+              v-if="!profile.enabled"
+              type="button"
+              class="hosts-card-activate"
+              :class="{ 'is-loading': quickActivatingId === profile.id }"
+              :disabled="quickActivatingId !== null"
+              title="设为当前配置"
+              aria-label="设为当前配置"
+              @click.stop="quickActivateProfile(profile)"
+            >
+              <el-icon><CircleCheck /></el-icon>
+            </button>
             <el-icon class="hosts-drag-handle"><Rank /></el-icon>
           </div>
 
@@ -1333,7 +1335,8 @@ onBeforeUnmount(() => {
   pointer-events: none;
 }
 
-/* 卡片 hover 快捷激活按钮：占位宽度固定，仅透明度切换，避免 hover 时布局抖动 */
+/* 卡片 hover 快捷激活按钮：无边框幽灵样式，与拖拽手柄同一视觉语言；
+   占位宽度固定，仅透明度切换，避免 hover 时布局抖动 */
 .hosts-card-activate {
   flex-shrink: 0;
   display: flex;
@@ -1343,10 +1346,10 @@ onBeforeUnmount(() => {
   height: 24px;
   padding: 0;
   background: transparent;
-  border: 1px solid var(--lc-border);
+  border: none;
   border-radius: var(--lc-radius-md);
   color: var(--lc-text-muted);
-  font-size: 14px;
+  font-size: 16px;
   cursor: pointer;
   opacity: 0;
   transition: all var(--lc-duration) var(--lc-ease);
@@ -1359,7 +1362,6 @@ onBeforeUnmount(() => {
 }
 
 .hosts-card-activate:hover:not(:disabled) {
-  border-color: var(--lc-success);
   color: var(--lc-success);
   background: var(--lc-surface-2);
 }
