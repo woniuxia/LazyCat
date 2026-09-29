@@ -1,22 +1,5 @@
 <template>
   <div class="calc-draft">
-    <div class="calc-draft-list">
-      <el-empty v-if="!calcHistory.length" description="暂无计算记录，输入公式后按回车" />
-      <div
-        v-for="item in calcHistory"
-        :key="item.id"
-        class="calc-row calc-row-history"
-        tabindex="0"
-        @click="onHistoryClick(item)"
-        @keyup.enter="onHistoryClick(item)"
-      >
-        <div class="calc-expression">{{ item.expression }}</div>
-        <div class="calc-result-wrap">
-          <div class="calc-result">= {{ item.resultDisplay }}</div>
-          <div class="calc-time">{{ formatCalcHistoryTime(item.createdAt) }}</div>
-        </div>
-      </div>
-    </div>
     <div class="calc-row calc-row-active">
       <el-input
         class="calc-input"
@@ -34,6 +17,23 @@
         <el-button type="primary" @click="onCalcEnter">计算并复制</el-button>
         <el-button @click="clearCalcHistory">清空历史</el-button>
       </el-space>
+    </div>
+    <div class="calc-draft-list">
+      <el-empty v-if="!calcHistory.length" description="暂无计算记录，输入公式后按回车" />
+      <div
+        v-for="item in calcHistory"
+        :key="item.id"
+        class="calc-row calc-row-history"
+        tabindex="0"
+        @click="onHistoryClick(item)"
+        @keyup.enter="onHistoryClick(item)"
+      >
+        <div class="calc-expression">{{ item.expression }}</div>
+        <div class="calc-result-wrap">
+          <div class="calc-result">= {{ item.resultDisplay }}</div>
+          <div class="calc-time">{{ formatCalcHistoryTime(item.createdAt) }}</div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
