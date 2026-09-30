@@ -419,6 +419,10 @@ export function isReleasePackageLogNearBottom(
   return metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight < threshold;
 }
 
+export function isReleasePackageLogScrollable(metrics: ReleasePackageScrollMetrics): boolean {
+  return metrics.scrollHeight - metrics.clientHeight > 1;
+}
+
 export function releasePackageRunStatusLabel(status: ReleasePackageRunStatus): string {
   const labels: Record<ReleasePackageRunStatus, string> = {
     idle: "未运行",

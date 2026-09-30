@@ -812,6 +812,27 @@
                   <span>{{ entry.line }}</span>
                 </div>
               </div>
+              <div v-if="laneScrollable.frontend" class="log-jump-controls">
+                <el-button
+                  class="log-jump-btn"
+                  circle
+                  size="small"
+                  :icon="CaretTop"
+                  aria-label="滚动到前端日志顶部"
+                  data-test="log-jump-top-frontend"
+                  @click="jumpLogLane('frontend', 'top')"
+                />
+                <el-button
+                  class="log-jump-btn"
+                  :class="{ 'is-follow-paused': !logFollowState.frontend }"
+                  circle
+                  size="small"
+                  :icon="CaretBottom"
+                  aria-label="回到前端日志底部"
+                  data-test="log-jump-bottom-frontend"
+                  @click="jumpLogLane('frontend', 'bottom')"
+                />
+              </div>
             </section>
             <section class="release-package-log-lane">
               <header class="log-lane-header">
@@ -851,6 +872,27 @@
                   <span class="log-meta">[{{ entry.stream }}]</span>
                   <span>{{ entry.line }}</span>
                 </div>
+              </div>
+              <div v-if="laneScrollable.backend" class="log-jump-controls">
+                <el-button
+                  class="log-jump-btn"
+                  circle
+                  size="small"
+                  :icon="CaretTop"
+                  aria-label="滚动到后端日志顶部"
+                  data-test="log-jump-top-backend"
+                  @click="jumpLogLane('backend', 'top')"
+                />
+                <el-button
+                  class="log-jump-btn"
+                  :class="{ 'is-follow-paused': !logFollowState.backend }"
+                  circle
+                  size="small"
+                  :icon="CaretBottom"
+                  aria-label="回到后端日志底部"
+                  data-test="log-jump-bottom-backend"
+                  @click="jumpLogLane('backend', 'bottom')"
+                />
               </div>
             </section>
             <section
@@ -939,6 +981,27 @@
                   <span class="log-meta">[{{ entry.stream }}]</span>
                   <span>{{ entry.line }}</span>
                 </div>
+              </div>
+              <div v-if="laneScrollable.upload" class="log-jump-controls">
+                <el-button
+                  class="log-jump-btn"
+                  circle
+                  size="small"
+                  :icon="CaretTop"
+                  aria-label="滚动到上传日志顶部"
+                  data-test="log-jump-top-upload"
+                  @click="jumpLogLane('upload', 'top')"
+                />
+                <el-button
+                  class="log-jump-btn"
+                  :class="{ 'is-follow-paused': !logFollowState.upload }"
+                  circle
+                  size="small"
+                  :icon="CaretBottom"
+                  aria-label="回到上传日志底部"
+                  data-test="log-jump-bottom-upload"
+                  @click="jumpLogLane('upload', 'bottom')"
+                />
               </div>
             </section>
           </div>
@@ -1050,6 +1113,26 @@
             <span class="log-meta">[{{ entry.stream }}]</span>
             <span>{{ entry.line }}</span>
           </div>
+        </div>
+        <div v-if="remoteLogScrollable" class="log-jump-controls">
+          <el-button
+            class="log-jump-btn"
+            circle
+            size="small"
+            :icon="CaretTop"
+            aria-label="滚动到远端日志顶部"
+            data-test="log-jump-top-remote"
+            @click="jumpRemoteLog('top')"
+          />
+          <el-button
+            class="log-jump-btn"
+            circle
+            size="small"
+            :icon="CaretBottom"
+            aria-label="回到远端日志底部"
+            data-test="log-jump-bottom-remote"
+            @click="jumpRemoteLog('bottom')"
+          />
         </div>
       </div>
     </el-drawer>
@@ -1433,6 +1516,8 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import {
+  CaretBottom,
+  CaretTop,
   CopyDocument,
   Delete,
   Document,
@@ -1499,6 +1584,7 @@ import {
   validateReleasePackageTargets,
   writeReleasePackageCommand,
   isReleasePackageLogNearBottom,
+  isReleasePackageLogScrollable,
 } from "../utils/releasePackage";
 
 interface VaultServerOption {
@@ -1765,6 +1851,7 @@ function openRemoteLogViewer(): void {
   touchActiveRemoteLog();
   const sessionId = remoteLog.value?.sessionId;
   if (sessionId) void runtime.fetchRemoteLogBuffer(sessionId);
+  void nextTick(refreshRemoteLogScrollable);
 }
 
 function touchActiveRemoteLog(): void {
@@ -3274,8 +3361,87 @@ function handleLogScroll(lane: ReleasePackageLogLane): void {
   logFollowState[lane] = isReleasePackageLogNearBottom(container);
 }
 
+const laneScrollable = reactive<Record<ReleasePackageLogLane, boolean>>({
+  frontend: false,
+  backend: false,
+  upload: false,
+});
+const remoteLogScrollable = ref(false);
+
+let logContainerObserver: ResizeObserver | null = null;
+const observedLogContainers = new WeakSet<HTMLElement>();
+
+function observeLogContainer(container: HTMLElement): void {
+  if (typeof ResizeObserver === "undefined") return;
+  if (!logContainerObserver) {
+    try {
+      logContainerObserver = new ResizeObserver(() => refreshAllLogScrollable());
+    } catch (error) {
+      console.warn("[release-package] 日志尺寸观察器创建失败，退化为日志变化后重算", error);
+      return;
+    }
+  }
+  if (observedLogContainers.has(container)) return;
+  try {
+    logContainerObserver.observe(container);
+    observedLogContainers.add(container);
+  } catch (error) {
+    console.warn("[release-package] 日志尺寸观察失败", error);
+  }
+}
+
+function refreshLaneScrollable(lane: ReleasePackageLogLane): void {
+  const container = getLogContainer(lane);
+  if (!container) {
+    laneScrollable[lane] = false;
+    return;
+  }
+  laneScrollable[lane] = isReleasePackageLogScrollable(container);
+  observeLogContainer(container);
+}
+
+function refreshRemoteLogScrollable(): void {
+  const container = remoteLogContainer.value;
+  if (!container) {
+    remoteLogScrollable.value = false;
+    return;
+  }
+  remoteLogScrollable.value = isReleasePackageLogScrollable(container);
+  observeLogContainer(container);
+}
+
+function refreshAllLogScrollable(): void {
+  refreshLaneScrollable("frontend");
+  refreshLaneScrollable("backend");
+  refreshLaneScrollable("upload");
+  refreshRemoteLogScrollable();
+}
+
+function jumpLogLane(lane: ReleasePackageLogLane, target: "top" | "bottom"): void {
+  const container = getLogContainer(lane);
+  if (!container) return;
+  if (target === "top") {
+    container.scrollTop = 0;
+    return;
+  }
+  void scrollLogToBottom(lane, true);
+}
+
+function jumpRemoteLog(target: "top" | "bottom"): void {
+  const container = remoteLogContainer.value;
+  if (!container) return;
+  if (target === "top") {
+    remoteLogFollowing.value = false;
+    container.scrollTop = 0;
+    return;
+  }
+  remoteLogFollowing.value = true;
+  container.scrollTop = container.scrollHeight;
+}
+
 async function scrollLogToBottom(lane: ReleasePackageLogLane, force = false): Promise<void> {
   await nextTick();
+  refreshLaneScrollable(lane);
   const container = getLogContainer(lane);
   if (!container) return;
   if (!force && !logFollowState[lane]) return;
@@ -3291,6 +3457,7 @@ function resetLogFollowStateAndScroll(): void {
 
 async function scrollRemoteLogToBottom(force = false): Promise<void> {
   await nextTick();
+  refreshRemoteLogScrollable();
   const container = remoteLogContainer.value;
   if (!container) return;
   if (!force && !remoteLogFollowing.value) return;
@@ -3346,6 +3513,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   vaultUnlockContext.value = null;
   vaultInlineUnlock.reset();
+  logContainerObserver?.disconnect();
+  logContainerObserver = null;
 });
 </script>
 
@@ -3906,6 +4075,10 @@ onBeforeUnmount(() => {
 .release-package-log-columns.has-upload-lane {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.release-package-log-lane {
+  position: relative;
+  min-width: 0;
+}
 .release-package-log-lane + .release-package-log-lane {
   border-left: 1px solid #ebeef5;
 }
@@ -3985,6 +4158,56 @@ onBeforeUnmount(() => {
   scrollbar-gutter: stable;
   color: #303133;
   background: #fff;
+  font: 12px/1.65 var(--lc-font-mono, Consolas, monospace);
+}
+.log-jump-controls {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 4;
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+}
+.log-jump-btn {
+  --el-button-text-color: #4b5563;
+  --el-button-bg-color: rgb(255 255 255 / 92%);
+  --el-button-border-color: #d9e0e8;
+  --el-button-hover-text-color: #1f2937;
+  --el-button-hover-bg-color: #f5f8fb;
+  --el-button-hover-border-color: #b9c6d4;
+  box-shadow: 0 2px 8px rgb(31 45 61 / 12%);
+}
+.log-jump-btn.is-follow-paused {
+  --el-button-text-color: #8a4b08;
+  --el-button-bg-color: #fff7ed;
+  --el-button-border-color: #f0b352;
+}
+.remote-log-viewer {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+.release-package-remote-log-drawer :deep(.el-drawer__body) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.remote-log-content {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+  border: 1px solid #ebeef5;
+  border-radius: 8px;
+  background: #fff;
+  color: #303133;
   font: 12px/1.65 var(--lc-font-mono, Consolas, monospace);
 }
 .log-line {

@@ -760,14 +760,6 @@ describe("ReleasePackagePanel", () => {
     }
     expect(source).toContain('ref="frontendLogContainer"');
     expect(source).toContain('ref="backendLogContainer"');
-    expect(source).toContain("@scroll=\"handleLogScroll('frontend')\"");
-    expect(source).toContain("@scroll=\"handleLogScroll('backend')\"");
-    expect(source).toContain("@scroll=\"handleLogScroll('upload')\"");
-    expect(source).toContain("const logFollowState = reactive");
-    expect(source).toContain("container.scrollTop = container.scrollHeight");
-    expect(source).toContain('scrollLogToBottom("frontend", true)');
-    expect(source).toContain('scrollLogToBottom("backend", true)');
-    expect(source).toContain('scrollLogToBottom("upload", true)');
     expect(source).toContain('aria-live="polite"');
   });
 
@@ -1823,6 +1815,194 @@ describe("ReleasePackagePanel", () => {
     emitFrontendLog(1_001);
     await flushMountedPanel();
     expect(metrics.scrollTop).toBe(50_000);
+
+    app.unmount();
+    runtime.reset();
+  });
+
+  it("renders jump buttons only for scrollable log lanes and jumps on click", async () => {
+    panelHarness.invoke.mockReset();
+    panelHarness.invoke.mockImplementation(async (channel: string) => {
+      if (channel === "tool:release-package:project-list") return { projects: [mountedProject] };
+      if (channel === "tool:vault:meta-list") return [];
+      return {};
+    });
+    const [{ default: ReleasePackagePanel }, { useReleasePackageRuntime }] = await Promise.all([
+      import("./ReleasePackagePanel.vue"),
+      import("../composables/useReleasePackageRuntime"),
+    ]);
+    const runtime = useReleasePackageRuntime();
+    runtime.reset();
+    const renderer = createPanelRenderer();
+    const root = hostNode("root");
+    const app = renderer.createApp(ReleasePackagePanel);
+    registerElementStubs(app);
+    app.mount(root);
+    await flushMountedPanel();
+
+    runtime.beginStart(41, ["frontend", "backend"]);
+    const logListener = panelHarness.listeners.get(APP_EVENTS.RELEASE_PACKAGE_LOG);
+    const emitFrontendLog = (index: number): void => {
+      logListener?.({
+        payload: {
+          runId: "run-jump",
+          environmentId: 41,
+          projectId: mountedProject.id,
+          environment: "test",
+          phase: "frontend",
+          stream: "stdout",
+          line: `build line ${index}`,
+        },
+      });
+    };
+    emitFrontendLog(0);
+    await flushMountedPanel();
+    expect(findNode(root, (node) => node.props["data-test"] === "log-jump-top-frontend")).toBeNull();
+
+    const container = findNode(root, (node) => node.props["aria-label"] === "前端打包日志");
+    expect(container).not.toBeNull();
+    const metrics = container as unknown as {
+      scrollTop: number;
+      scrollHeight: number;
+      clientHeight: number;
+      props: Record<string, unknown>;
+    };
+    metrics.scrollHeight = 5_000;
+    metrics.clientHeight = 320;
+    metrics.scrollTop = 4_000;
+    emitFrontendLog(1);
+    await flushMountedPanel();
+
+    const topButton = findNode(root, (node) => node.props["data-test"] === "log-jump-top-frontend");
+    const bottomButton = findNode(root, (node) => node.props["data-test"] === "log-jump-bottom-frontend");
+    expect(topButton).not.toBeNull();
+    expect(bottomButton).not.toBeNull();
+    await (topButton?.props.onClick as () => Promise<void>)();
+    expect(metrics.scrollTop).toBe(0);
+
+    (metrics.props.onScroll as () => void)();
+    await nextTick();
+    expect(String(bottomButton?.props.class ?? "")).toContain("is-follow-paused");
+
+    await (bottomButton?.props.onClick as () => Promise<void>)();
+    expect(metrics.scrollTop).toBe(5_000);
+
+    app.unmount();
+    runtime.reset();
+  });
+
+  it("jumps remote log from the drawer and toggles following", async () => {
+    const project: ReleasePackageProject = {
+      ...mountedProject,
+      environments: [
+        {
+          ...createEmptyReleasePackageEnvironmentDraft(),
+          id: 41,
+          projectId: 7,
+          environment: "test",
+          configured: true,
+          packageType: "server_upload",
+          frontendBuildCommand: "pnpm build:test",
+          frontendArtifactPath: "dist",
+          backendBuildCommand: "mvn package -Ptest",
+          backendArtifactPath: "target/portal.jar",
+          sshAuthType: "private_key",
+          sshHost: "deploy.internal",
+          sshPort: 22,
+          sshUsername: "deploy",
+          sshPrivateKeyPath: "C:\\keys\\deploy",
+          frontendRemoteDir: "/srv/portal/web",
+          backendRemotePath: "/srv/portal/portal.jar",
+          backendLogPath: "/srv/portal/logs/app.log",
+          createdAt: "2026-07-28T00:00:00Z",
+          updatedAt: "2026-07-28T00:00:00Z",
+        },
+      ],
+    };
+    panelHarness.invoke.mockReset();
+    panelHarness.invoke.mockImplementation(async (channel: string) => {
+      if (channel === "tool:release-package:project-list") return { projects: [project] };
+      if (channel === "tool:vault:meta-list") return [];
+      if (channel === "tool:release-package:log-view-buffer") {
+        return {
+          lines: [{ index: 0, stream: "stdout", line: "Service started" }],
+          dropped: 0,
+          nextIndex: 1,
+        };
+      }
+      return {};
+    });
+    const [{ default: ReleasePackagePanel }, { useReleasePackageRuntime }] = await Promise.all([
+      import("./ReleasePackagePanel.vue"),
+      import("../composables/useReleasePackageRuntime"),
+    ]);
+    const runtime = useReleasePackageRuntime();
+    runtime.reset();
+    const renderer = createPanelRenderer();
+    const root = hostNode("root");
+    const app = renderer.createApp(ReleasePackagePanel);
+    registerElementStubs(app);
+    app.mount(root);
+    await flushMountedPanel();
+
+    runtime.beginStart(41, ["frontend", "backend"]);
+    const remoteLogListener = panelHarness.listeners.get(APP_EVENTS.RELEASE_PACKAGE_REMOTE_LOG);
+    expect(remoteLogListener).toBeDefined();
+    remoteLogListener?.({
+      payload: {
+        sessionId: "run-remote-jump",
+        runId: "run-remote-jump",
+        environmentId: 41,
+        projectId: project.id,
+        environment: "test",
+        kind: "started",
+      },
+    });
+    await flushMountedPanel();
+
+    const openButton = findButton(root, "打开远端日志");
+    expect(openButton).not.toBeNull();
+    await (openButton?.props.onClick as () => Promise<void>)();
+    await flushMountedPanel();
+
+    const container = findNode(root, (node) => node.props["aria-label"] === "远端日志内容");
+    expect(container).not.toBeNull();
+    const metrics = container as unknown as {
+      scrollTop: number;
+      scrollHeight: number;
+      clientHeight: number;
+    };
+    metrics.scrollHeight = 8_000;
+    metrics.clientHeight = 400;
+    metrics.scrollTop = 0;
+
+    remoteLogListener?.({
+      payload: {
+        sessionId: "run-remote-jump",
+        runId: "run-remote-jump",
+        environmentId: 41,
+        projectId: project.id,
+        environment: "test",
+        kind: "line",
+        index: 1,
+        stream: "stdout",
+        line: "Loading config",
+      },
+    });
+    await flushMountedPanel();
+
+    const topButton = findNode(root, (node) => node.props["data-test"] === "log-jump-top-remote");
+    const bottomButton = findNode(root, (node) => node.props["data-test"] === "log-jump-bottom-remote");
+    expect(topButton).not.toBeNull();
+    expect(bottomButton).not.toBeNull();
+
+    await (bottomButton?.props.onClick as () => Promise<void>)();
+    expect(metrics.scrollTop).toBe(8_000);
+    expect(findButton(root, "暂停跟随")).not.toBeNull();
+
+    await (topButton?.props.onClick as () => Promise<void>)();
+    expect(metrics.scrollTop).toBe(0);
+    expect(findButton(root, "恢复跟随")).not.toBeNull();
 
     app.unmount();
     runtime.reset();
