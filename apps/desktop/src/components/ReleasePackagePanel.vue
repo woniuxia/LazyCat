@@ -1498,6 +1498,7 @@ import {
   validateReleasePackageUpload,
   validateReleasePackageTargets,
   writeReleasePackageCommand,
+  isReleasePackageLogNearBottom,
 } from "../utils/releasePackage";
 
 interface VaultServerOption {
@@ -3270,7 +3271,7 @@ function resetLogFollowState(): void {
 function handleLogScroll(lane: ReleasePackageLogLane): void {
   const container = getLogContainer(lane);
   if (!container) return;
-  logFollowState[lane] = container.scrollHeight - container.scrollTop - container.clientHeight < 48;
+  logFollowState[lane] = isReleasePackageLogNearBottom(container);
 }
 
 async function scrollLogToBottom(lane: ReleasePackageLogLane, force = false): Promise<void> {
@@ -3296,16 +3297,17 @@ async function scrollRemoteLogToBottom(force = false): Promise<void> {
   container.scrollTop = container.scrollHeight;
 }
 
+// 缓冲达到上限后追加不再改变数组长度，跟随触发必须挂在末条日志引用上
 watch(
-  () => frontendLogs.value.length,
+  () => frontendLogs.value[frontendLogs.value.length - 1],
   () => void scrollLogToBottom("frontend"),
 );
 watch(
-  () => backendLogs.value.length,
+  () => backendLogs.value[backendLogs.value.length - 1],
   () => void scrollLogToBottom("backend"),
 );
 watch(
-  () => uploadLogs.value.length,
+  () => uploadLogs.value[uploadLogs.value.length - 1],
   () => void scrollLogToBottom("upload"),
 );
 watch(
@@ -3313,7 +3315,7 @@ watch(
   () => resetLogFollowStateAndScroll(),
 );
 watch(
-  () => remoteLogLines.value.length,
+  () => remoteLogLines.value[remoteLogLines.value.length - 1],
   () => void scrollRemoteLogToBottom(),
 );
 watch(

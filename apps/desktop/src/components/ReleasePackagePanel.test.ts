@@ -1763,6 +1763,71 @@ describe("ReleasePackagePanel", () => {
     runtime.reset();
   });
 
+  it("keeps auto-following the frontend log after the buffer saturates", async () => {
+    panelHarness.invoke.mockReset();
+    panelHarness.invoke.mockImplementation(async (channel: string) => {
+      if (channel === "tool:release-package:project-list") return { projects: [mountedProject] };
+      if (channel === "tool:vault:meta-list") return [];
+      return {};
+    });
+    const [{ default: ReleasePackagePanel }, { useReleasePackageRuntime }] = await Promise.all([
+      import("./ReleasePackagePanel.vue"),
+      import("../composables/useReleasePackageRuntime"),
+    ]);
+    const runtime = useReleasePackageRuntime();
+    runtime.reset();
+    const renderer = createPanelRenderer();
+    const root = hostNode("root");
+    const app = renderer.createApp(ReleasePackagePanel);
+    registerElementStubs(app);
+    app.mount(root);
+    await flushMountedPanel();
+
+    runtime.beginStart(41, ["frontend", "backend"]);
+    const logListener = panelHarness.listeners.get(APP_EVENTS.RELEASE_PACKAGE_LOG);
+    expect(logListener).toBeDefined();
+    const emitFrontendLog = (index: number): void => {
+      logListener?.({
+        payload: {
+          runId: "run-scroll",
+          environmentId: 41,
+          projectId: mountedProject.id,
+          environment: "test",
+          phase: "frontend",
+          stream: "stdout",
+          line: `build line ${index}`,
+        },
+      });
+    };
+    for (let index = 0; index < 1_000; index += 1) emitFrontendLog(index);
+    await flushMountedPanel();
+
+    const container = findNode(root, (node) => node.props["aria-label"] === "前端打包日志");
+    expect(container).not.toBeNull();
+    const metrics = container as unknown as {
+      scrollTop: number;
+      scrollHeight: number;
+      clientHeight: number;
+      props: Record<string, unknown>;
+    };
+    metrics.scrollHeight = 100_000;
+    metrics.clientHeight = 320;
+    metrics.scrollTop = 0;
+
+    emitFrontendLog(1_000);
+    await flushMountedPanel();
+    expect(metrics.scrollTop).toBe(100_000);
+
+    metrics.scrollTop = 50_000;
+    (metrics.props.onScroll as () => void)();
+    emitFrontendLog(1_001);
+    await flushMountedPanel();
+    expect(metrics.scrollTop).toBe(50_000);
+
+    app.unmount();
+    runtime.reset();
+  });
+
   it("opens the drawer buffer, interacts with follow/clear/search and stops the session", async () => {
     const project: ReleasePackageProject = {
       ...mountedProject,

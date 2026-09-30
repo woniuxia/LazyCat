@@ -16,6 +16,7 @@ import {
   createEmptyReleasePackageProjectDraft,
   environmentToReleasePackageDraft,
   isReleasePackageDraftDirty,
+  isReleasePackageLogNearBottom,
   normalizeReleasePackageEnvironmentDraft,
   normalizeReleasePackageProjectDraft,
   normalizeVaultServerPort,
@@ -801,6 +802,23 @@ Copy-Item -Path '.\\config\\*' -Destination '.\\release\\config' -Recurse -Force
     expect(
       appendReleasePackageLog([log("run-1", "a"), log("run-1", "b")], log("run-1", "c"), 2),
     ).toEqual([log("run-1", "b"), log("run-1", "c")]);
+  });
+
+  it("updates the last log reference while the buffer stays saturated", () => {
+    const saturated = Array.from({ length: 3 }, (_, index) => log("run-1", `line-${index}`));
+    const appended = appendReleasePackageLog(saturated, log("run-1", "line-3"), 3);
+    expect(appended).toHaveLength(3);
+    expect(appended[appended.length - 1]?.line).toBe("line-3");
+    expect(appended[appended.length - 1]).not.toBe(saturated[saturated.length - 1]);
+  });
+
+  it("detects proximity to the log bottom with the follow threshold", () => {
+    const metrics = { scrollTop: 0, scrollHeight: 10_000, clientHeight: 320 };
+    expect(isReleasePackageLogNearBottom({ ...metrics, scrollTop: 9_680 })).toBe(true);
+    expect(isReleasePackageLogNearBottom({ ...metrics, scrollTop: 9_633 })).toBe(true);
+    expect(isReleasePackageLogNearBottom({ ...metrics, scrollTop: 9_632 })).toBe(false);
+    expect(isReleasePackageLogNearBottom({ ...metrics, scrollTop: 0 })).toBe(false);
+    expect(isReleasePackageLogNearBottom({ ...metrics, scrollTop: 0 }, 10_000)).toBe(true);
   });
 
   it.each([

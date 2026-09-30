@@ -404,6 +404,21 @@ export function appendReleasePackageLog(
   return next.length > limit ? next.slice(next.length - limit) : next;
 }
 
+export const RELEASE_PACKAGE_LOG_FOLLOW_THRESHOLD_PX = 48;
+
+export interface ReleasePackageScrollMetrics {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+}
+
+export function isReleasePackageLogNearBottom(
+  metrics: ReleasePackageScrollMetrics,
+  threshold: number = RELEASE_PACKAGE_LOG_FOLLOW_THRESHOLD_PX,
+): boolean {
+  return metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight < threshold;
+}
+
 export function releasePackageRunStatusLabel(status: ReleasePackageRunStatus): string {
   const labels: Record<ReleasePackageRunStatus, string> = {
     idle: "未运行",
