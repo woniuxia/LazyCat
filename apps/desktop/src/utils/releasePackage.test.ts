@@ -17,6 +17,7 @@ import {
   environmentToReleasePackageDraft,
   isReleasePackageDraftDirty,
   isReleasePackageLogNearBottom,
+  isReleasePackageLogScrollable,
   normalizeReleasePackageEnvironmentDraft,
   normalizeReleasePackageProjectDraft,
   normalizeVaultServerPort,
@@ -819,6 +820,18 @@ Copy-Item -Path '.\\config\\*' -Destination '.\\release\\config' -Recurse -Force
     expect(isReleasePackageLogNearBottom({ ...metrics, scrollTop: 9_632 })).toBe(false);
     expect(isReleasePackageLogNearBottom({ ...metrics, scrollTop: 0 })).toBe(false);
     expect(isReleasePackageLogNearBottom({ ...metrics, scrollTop: 0 }, 10_000)).toBe(true);
+  });
+
+  it("treats lanes as scrollable only when content overflows the viewport", () => {
+    expect(isReleasePackageLogScrollable({ scrollTop: 0, scrollHeight: 320, clientHeight: 320 })).toBe(
+      false,
+    );
+    expect(isReleasePackageLogScrollable({ scrollTop: 0, scrollHeight: 321, clientHeight: 320 })).toBe(
+      false,
+    );
+    expect(isReleasePackageLogScrollable({ scrollTop: 0, scrollHeight: 322, clientHeight: 320 })).toBe(
+      true,
+    );
   });
 
   it.each([
