@@ -20,6 +20,7 @@ apps/desktop/src-tauri/WebView2
 .claude
 .worktrees
 .playwright-mcp
+.zcode/
 .codex/*
 !.codex/config.toml
 !.codex/skills/
