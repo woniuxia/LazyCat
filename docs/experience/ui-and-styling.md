@@ -4,6 +4,31 @@
 
 关键词：`Element Plus`、`Teleport`、`theme-light.css`、`scoped CSS`、`Dropdown`、`Dialog`、`overflow`
 
+## 2026-10-11：缓冲滑动列表必须用稳定 key
+
+**场景**：上线包三个实时日志区（1000 条循环缓冲，后端每行日志发一个 IPC 事件）。
+
+**问题**：行 `:key` 用 v-for 索引，缓冲饱和后每次追加使 key 整体错位、行内容全部变化，Vue 对整条列表全量重渲（实测追加 1 行产生 1000 次行文本更新）。高产出构建时主窗口消化不及、事件积压；终态通知在独立 WebviewWindow 立即弹出，用户看到"打包提醒已出现但打包日志仍在滚动"（主窗口追赶积压）。
+
+**解决**：追加时为每行分配容器内单调递增序号（由末元素推导，纯函数，缓冲 slice 后仍单调），`:key` 改用序号：未变行被 Vue 复用，追加成本降为 O(1)。回归测试在测试渲染器统计行文本更新次数锁定常数上界。
+
+**关键点**：循环缓冲/会滑动的 v-for 列表不能用 index 作 key——key 错位等价于"整列换行"；仅当列表纯追加且从不淘汰头部时 index 才安全。判断渲染放大优先统计 renderer 的 `setElementText`/`setText` 次数，比肉眼观察可靠；配合挂载面板测试可在无真实 DOM 的前提下锁定该机制。
+
+**涉及文件**：
+
+- `apps/desktop/src/types/release-package.ts`
+- `apps/desktop/src/utils/releasePackage.ts`
+- `apps/desktop/src/composables/useReleasePackageRuntime.ts`
+- `apps/desktop/src/components/ReleasePackagePanel.vue`
+
+**验证**：
+
+- `pnpm --filter @lazycat/desktop test -- src/utils/releasePackage.test.ts src/components/ReleasePackagePanel.test.ts`
+- `pnpm typecheck`
+- `pnpm --filter @lazycat/desktop build:web`
+
+**使用次数**：0
+
 ## Element Plus 主题覆盖
 
 - 修改 Element Plus 变量或组件覆盖时，同时检查 `src/styles/element-overrides.css` 与 `src/styles/theme-light.css`。
