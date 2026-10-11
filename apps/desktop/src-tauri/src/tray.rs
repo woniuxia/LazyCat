@@ -1,8 +1,8 @@
 //! 托盘图标与动态菜单。
 //!
-//! 菜单结构：显示 / [Hosts 配置 ▸] / 退出。Hosts 子菜单包含「切回」固定项、
-//! 全部配置（当前配置勾选并禁用）和「打开 Hosts 工具」。Hosts 配置或激活状态
-//! 变化后整体重建菜单；子菜单构建失败时降级为基础菜单并记录诊断信息。
+//! 菜单结构：显示 / [Hosts 配置 ▸] / 退出。Hosts 子菜单包含全部配置（当前配置
+//! 勾选并禁用），底部动作区依次为「切回」固定项（紧邻「打开 Hosts 工具」上方）。
+//! Hosts 配置或激活状态变化后整体重建菜单；子菜单构建失败时降级为基础菜单并记录诊断信息。
 
 use serde_json::json;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -104,12 +104,6 @@ fn build_hosts_submenu(app: &AppHandle) -> Result<Option<Submenu<Wry>>, String> 
         .filter(|name| Some(name.as_str()) != current_name.as_deref());
 
     let mut items: Vec<Box<dyn IsMenuItem<Wry>>> = Vec::new();
-    if let Some(name) = toggle_target {
-        let toggle_item = MenuItem::with_id(app, "hosts-toggle-last", format!("切回：{name}"), true, None::<&str>)
-            .map_err(|error| format!("create hosts toggle item failed: {error}"))?;
-        items.push(Box::new(toggle_item));
-        items.push(Box::new(separator(app)?));
-    }
     for (id, name, enabled) in &profiles {
         let item = CheckMenuItem::with_id(
             app,
@@ -123,6 +117,11 @@ fn build_hosts_submenu(app: &AppHandle) -> Result<Option<Submenu<Wry>>, String> 
         items.push(Box::new(item));
     }
     items.push(Box::new(separator(app)?));
+    if let Some(name) = toggle_target {
+        let toggle_item = MenuItem::with_id(app, "hosts-toggle-last", format!("切回：{name}"), true, None::<&str>)
+            .map_err(|error| format!("create hosts toggle item failed: {error}"))?;
+        items.push(Box::new(toggle_item));
+    }
     let open_item = MenuItem::with_id(app, "hosts-open-tool", "打开 Hosts 工具", true, None::<&str>)
         .map_err(|error| format!("create hosts open item failed: {error}"))?;
     items.push(Box::new(open_item));
