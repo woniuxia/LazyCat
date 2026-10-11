@@ -803,8 +803,8 @@
               >
                 <div v-if="frontendLogs.length === 0" class="log-empty">暂无前端日志</div>
                 <div
-                  v-for="(entry, index) in frontendLogs"
-                  :key="`${entry.runId}-frontend-${index}`"
+                  v-for="entry in frontendLogs"
+                  :key="entry.seq"
                   class="log-line"
                   :class="{ stderr: entry.stream === 'stderr' }"
                 >
@@ -864,8 +864,8 @@
               >
                 <div v-if="backendLogs.length === 0" class="log-empty">暂无后端日志</div>
                 <div
-                  v-for="(entry, index) in backendLogs"
-                  :key="`${entry.runId}-backend-${index}`"
+                  v-for="entry in backendLogs"
+                  :key="entry.seq"
                   class="log-line"
                   :class="{ stderr: entry.stream === 'stderr' }"
                 >
@@ -973,8 +973,8 @@
               >
                 <div v-if="uploadLogs.length === 0" class="log-empty">暂无上传日志</div>
                 <div
-                  v-for="(entry, index) in uploadLogs"
-                  :key="`${entry.runId}-upload-${index}`"
+                  v-for="entry in uploadLogs"
+                  :key="entry.seq"
                   class="log-line"
                   :class="{ stderr: entry.stream === 'stderr' }"
                 >

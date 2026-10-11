@@ -1,6 +1,7 @@
 import type {
   ReleasePackageEnvironmentConfig,
   ReleasePackageEnvironmentDraft,
+  ReleasePackageLogEntry,
   ReleasePackageLogEvent,
   ReleasePackageProject,
   ReleasePackageProjectDraft,
@@ -396,11 +397,12 @@ export function acceptReleasePackageEvent(
 }
 
 export function appendReleasePackageLog(
-  current: ReleasePackageLogEvent[],
+  current: readonly ReleasePackageLogEntry[],
   event: ReleasePackageLogEvent,
   limit = 2_000,
-): ReleasePackageLogEvent[] {
-  const next = [...current, event];
+): ReleasePackageLogEntry[] {
+  const seq = current.length === 0 ? 0 : current[current.length - 1]!.seq + 1;
+  const next: ReleasePackageLogEntry[] = [...current, { ...event, seq }];
   return next.length > limit ? next.slice(next.length - limit) : next;
 }
 

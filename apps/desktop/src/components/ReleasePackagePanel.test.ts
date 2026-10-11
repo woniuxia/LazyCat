@@ -46,6 +46,13 @@ function hostNode(type: string, text = ""): HostNode {
   return { type, text, props: {}, children: [], parent: null };
 }
 
+// 日志行文本更新计数：行 key 稳定时，缓冲滑动后追加一行只应更新常数个文本节点；
+// index 作 key 时整条 lane 全量重渲（饱和回归测试锁定）。
+const rowTextUpdates = { count: 0 };
+function resetRowTextUpdates(): void {
+  rowTextUpdates.count = 0;
+}
+
 function createPanelRenderer() {
   return createRenderer<HostNode, HostNode>({
     patchProp(node, key, _previous, value) {
@@ -72,9 +79,11 @@ function createPanelRenderer() {
       return hostNode("#comment", text);
     },
     setText(node, text) {
+      rowTextUpdates.count += 1;
       node.text = text;
     },
     setElementText(node, text) {
+      rowTextUpdates.count += 1;
       node.text = text;
       node.children = [];
     },
@@ -1815,6 +1824,56 @@ describe("ReleasePackagePanel", () => {
     emitFrontendLog(1_001);
     await flushMountedPanel();
     expect(metrics.scrollTop).toBe(50_000);
+
+    app.unmount();
+    runtime.reset();
+  });
+
+  it("patches a constant number of text nodes when appending to a saturated log lane", async () => {
+    panelHarness.invoke.mockReset();
+    panelHarness.invoke.mockImplementation(async (channel: string) => {
+      if (channel === "tool:release-package:project-list") return { projects: [mountedProject] };
+      if (channel === "tool:vault:meta-list") return [];
+      return {};
+    });
+    const [{ default: ReleasePackagePanel }, { useReleasePackageRuntime }] = await Promise.all([
+      import("./ReleasePackagePanel.vue"),
+      import("../composables/useReleasePackageRuntime"),
+    ]);
+    const runtime = useReleasePackageRuntime();
+    runtime.reset();
+    const renderer = createPanelRenderer();
+    const root = hostNode("root");
+    const app = renderer.createApp(ReleasePackagePanel);
+    registerElementStubs(app);
+    app.mount(root);
+    await flushMountedPanel();
+
+    runtime.beginStart(41, ["frontend", "backend"]);
+    const logListener = panelHarness.listeners.get(APP_EVENTS.RELEASE_PACKAGE_LOG);
+    expect(logListener).toBeDefined();
+    const emitFrontendLog = (index: number): void => {
+      logListener?.({
+        payload: {
+          runId: "run-stable-key",
+          environmentId: 41,
+          projectId: mountedProject.id,
+          environment: "test",
+          phase: "frontend",
+          stream: "stdout",
+          line: `build line ${index}`,
+        },
+      });
+    };
+    for (let index = 0; index < 1_000; index += 1) emitFrontendLog(index);
+    await flushMountedPanel();
+
+    resetRowTextUpdates();
+    emitFrontendLog(1_000);
+    await flushMountedPanel();
+    // index 作 key 时缓冲滑动会对整条 lane 全量重渲（此前为 1000 次行文本更新）；
+    // 稳定 key 下只应卸载首行并挂载新行，行文本更新为常数。
+    expect(rowTextUpdates.count).toBeLessThanOrEqual(5);
 
     app.unmount();
     runtime.reset();

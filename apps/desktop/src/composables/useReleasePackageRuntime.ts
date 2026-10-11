@@ -4,6 +4,7 @@ import { APP_EVENTS } from "../bridge/events";
 import { invokeToolByChannel } from "../bridge/tauri";
 import type {
   ReleasePackageEnvironmentKind,
+  ReleasePackageLogEntry,
   ReleasePackageLogEvent,
   ReleasePackagePhase,
   ReleasePackageCancelResult,
@@ -54,9 +55,9 @@ export interface ReleasePackageEnvironmentRuntime {
   commandErrors: Partial<Record<ReleasePackageTarget, string>>;
   cancelRequested: boolean;
   commandRetryToken: string;
-  frontendLogs: ReleasePackageLogEvent[];
-  backendLogs: ReleasePackageLogEvent[];
-  uploadLogs: ReleasePackageLogEvent[];
+  frontendLogs: ReleasePackageLogEntry[];
+  backendLogs: ReleasePackageLogEntry[];
+  uploadLogs: ReleasePackageLogEntry[];
   uploadProgress: ReleasePackageUploadProgress;
   retryToken: string;
   persistenceWarning: ReleasePackagePersistenceWarning | null;

@@ -181,6 +181,10 @@ export interface ReleasePackageLogEvent {
   line: string;
 }
 
+// 渲染层缓冲内的日志行：追加时获得 lane 内单调递增序号，作为 v-for 稳定 key，
+// 缓冲滑动（淘汰首行）后未变行的 key 不变，避免整条 lane 全量重渲。
+export type ReleasePackageLogEntry = ReleasePackageLogEvent & { seq: number };
+
 export interface ReleasePackagePersistenceWarning {
   action: string;
   path: string;

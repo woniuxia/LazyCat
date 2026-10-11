@@ -801,16 +801,41 @@ Copy-Item -Path '.\\config\\*' -Destination '.\\release\\config' -Recurse -Force
 
   it("bounds logs without reordering accepted lines", () => {
     expect(
-      appendReleasePackageLog([log("run-1", "a"), log("run-1", "b")], log("run-1", "c"), 2),
-    ).toEqual([log("run-1", "b"), log("run-1", "c")]);
+      appendReleasePackageLog(
+        [
+          { ...log("run-1", "a"), seq: 0 },
+          { ...log("run-1", "b"), seq: 1 },
+        ],
+        log("run-1", "c"),
+        2,
+      ),
+    ).toEqual([
+      { ...log("run-1", "b"), seq: 1 },
+      { ...log("run-1", "c"), seq: 2 },
+    ]);
   });
 
   it("updates the last log reference while the buffer stays saturated", () => {
-    const saturated = Array.from({ length: 3 }, (_, index) => log("run-1", `line-${index}`));
+    const saturated = Array.from({ length: 3 }, (_, index) => ({
+      ...log("run-1", `line-${index}`),
+      seq: index,
+    }));
     const appended = appendReleasePackageLog(saturated, log("run-1", "line-3"), 3);
     expect(appended).toHaveLength(3);
     expect(appended[appended.length - 1]?.line).toBe("line-3");
     expect(appended[appended.length - 1]).not.toBe(saturated[saturated.length - 1]);
+  });
+
+  it("keeps the entry sequence monotonic while the buffer slides", () => {
+    const saturated = Array.from({ length: 3 }, (_, index) => ({
+      ...log("run-1", `line-${index}`),
+      seq: index,
+    }));
+    const appended = appendReleasePackageLog(saturated, log("run-1", "line-3"), 3);
+    expect(appended.map((entry) => entry.seq)).toEqual([1, 2, 3]);
+    expect(appendReleasePackageLog([], log("run-1", "first"), 3).map((entry) => entry.seq)).toEqual([
+      0,
+    ]);
   });
 
   it("detects proximity to the log bottom with the follow threshold", () => {
