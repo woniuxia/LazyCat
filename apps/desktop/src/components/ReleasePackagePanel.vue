@@ -4169,6 +4169,9 @@ onBeforeUnmount(() => {
   gap: 6px;
   justify-items: center;
 }
+.log-jump-controls :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
 .log-jump-btn {
   --el-button-text-color: #4b5563;
   --el-button-bg-color: rgb(255 255 255 / 92%);
