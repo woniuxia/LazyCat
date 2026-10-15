@@ -1,7 +1,7 @@
 //! 托盘图标与动态菜单。
 //!
 //! 菜单结构：显示 / [Hosts 配置 ▸] / 退出。Hosts 子菜单包含全部配置（当前配置
-//! 勾选并禁用），底部动作区依次为「切回」固定项（紧邻「打开 Hosts 工具」上方）。
+//! 勾选并禁用），底部动作区依次为「打开 Hosts 工具」和「切回」固定项（最下方）。
 //! Hosts 配置或激活状态变化后整体重建菜单；子菜单构建失败时降级为基础菜单并记录诊断信息。
 
 use serde_json::json;
@@ -117,14 +117,14 @@ fn build_hosts_submenu(app: &AppHandle) -> Result<Option<Submenu<Wry>>, String> 
         items.push(Box::new(item));
     }
     items.push(Box::new(separator(app)?));
+    let open_item = MenuItem::with_id(app, "hosts-open-tool", "打开 Hosts 工具", true, None::<&str>)
+        .map_err(|error| format!("create hosts open item failed: {error}"))?;
+    items.push(Box::new(open_item));
     if let Some(name) = toggle_target {
         let toggle_item = MenuItem::with_id(app, "hosts-toggle-last", format!("切回：{name}"), true, None::<&str>)
             .map_err(|error| format!("create hosts toggle item failed: {error}"))?;
         items.push(Box::new(toggle_item));
     }
-    let open_item = MenuItem::with_id(app, "hosts-open-tool", "打开 Hosts 工具", true, None::<&str>)
-        .map_err(|error| format!("create hosts open item failed: {error}"))?;
-    items.push(Box::new(open_item));
 
     let refs: Vec<&dyn IsMenuItem<Wry>> = items.iter().map(|item| item.as_ref()).collect();
     Submenu::with_items(app, "Hosts 配置", true, &refs)
