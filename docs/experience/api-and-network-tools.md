@@ -1,8 +1,8 @@
 # API 与网络工具经验
 
-适用范围：API Mock、访问链路诊断、Cron、连通性收藏和网络输入。
+适用范围：API Mock、访问链路诊断、Cron、Nginx 反代、连通性收藏和网络输入。
 
-关键词：`API Mock`、`CORS`、`Content-Type`、`access path`、`Cron`
+关键词：`API Mock`、`CORS`、`Content-Type`、`access path`、`Cron`、`nginx`、`reverse proxy`
 
 ## API Mock：持久配置与运行态分离
 
@@ -19,6 +19,14 @@
 ## Cron 方言显式建模
 
 区分 5 字段、Quartz/Spring 6 字段等方言，输入校验、预览与输出使用同一方言定义。不要通过字段数猜测后静默纠正含义；无法解析时显式报错。
+
+## Nginx 反代：类型是同一模型的预填
+
+纯反代、静态 + API、多路由与负载均衡共用一份配置模型（服务器参数 + 路由列表 + 上游组），类型只决定预填、可见区块和生成范围。切换类型保留已填数据，并在界面上显式提示哪些数据当前不参与生成；不要为每种类型写独立生成分支，也不要在切换时静默清空或改写字段。
+
+生成产物按 `conf.d/*.conf` 片段组织：`upstream` 与 `log_format` 属于 http 上下文，放在片段最前并注明位置要求；静态缓存只匹配 `/assets/` 等资源目录，避免正则 location 抢走 API 路由；上游组启用 keepalive 时必须同时生成 `proxy_set_header Connection ""`。
+
+本地校验是结构级启发式（上游引用、前缀冲突、尾斜杠语义、回环、转发头），只用于复制前自检，不能替代目标机上的 `nginx -t`；预览里的问题要带行号，错误级别不阻止复制。
 
 ## 轻量收藏使用 settings JSON
 

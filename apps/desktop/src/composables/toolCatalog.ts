@@ -123,7 +123,7 @@ const SIDEBAR_ITEMS: SidebarItem[] = [
         { id: "ports", name: "端口占用", desc: "端口占用与进程分析" },
         { id: "file-lock", name: "文件占用", desc: "定位 Windows 文件关联进程" },
         { id: "env", name: "环境检测", desc: "检测 Node 与 Java 版本" },
-        { id: "nginx-helper", name: "Nginx 助手", desc: "静态站点 + API 反代配置生成与校验" },
+        { id: "nginx-helper", name: "Nginx 助手", desc: "多类型反代配置生成与实时校验" },
         { id: "hotkey", name: "快捷键检测", desc: "全局快捷键冲突检测" },
         { id: "http-status", name: "HTTP 状态码", desc: "HTTP 状态码速查与说明" },
         { id: "chmod-calc", name: "chmod 计算器", desc: "Linux 文件权限数字/符号互转" },
