@@ -1,12 +1,28 @@
 <template>
   <div class="json-process-panel">
-    <div class="toolbar">
+    <div class="toolbar" role="group" aria-label="JSON 处理方式">
       <el-space wrap>
-        <el-button type="primary" data-action="format-json" @click="formatJson"
+        <el-button
+          :type="activeOperation === 'format' ? 'primary' : ''"
+          :aria-pressed="activeOperation === 'format'"
+          data-action="format-json"
+          @click="selectOperation('format')"
           >JSON 格式化</el-button
         >
-        <el-button data-action="minify-json" @click="minifyJson">JSON 压缩</el-button>
-        <el-button data-action="sort-fields" @click="sortJsonFields">字段排序</el-button>
+        <el-button
+          :type="activeOperation === 'minify' ? 'primary' : ''"
+          :aria-pressed="activeOperation === 'minify'"
+          data-action="minify-json"
+          @click="selectOperation('minify')"
+          >JSON 压缩</el-button
+        >
+        <el-button
+          :type="activeOperation === 'sort' ? 'primary' : ''"
+          :aria-pressed="activeOperation === 'sort'"
+          data-action="sort-fields"
+          @click="selectOperation('sort')"
+          >字段排序</el-button
+        >
       </el-space>
     </div>
     <div class="editor-area">
@@ -14,7 +30,11 @@
         <div class="column-header">
           <div class="column-stats" role="status">{{ statsText(inputStats) }}</div>
           <div class="column-actions">
-            <el-button size="small" :icon="DocumentCopy" data-action="paste-input" @click="pasteIntoInput"
+            <el-button
+              size="small"
+              :icon="DocumentCopy"
+              data-action="paste-input"
+              @click="pasteIntoInput"
               >粘贴</el-button
             >
             <el-segmented
@@ -32,6 +52,7 @@
           v-model="input"
           language="json"
           aria-label="输入 JSON"
+          @paste="onInputPaste"
         />
         <JsonTreeViewer
           v-else
@@ -108,7 +129,11 @@ import { Back, CopyDocument, DocumentCopy } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import JsonTreeViewer from "./common/JsonTreeViewer.vue";
 import MonacoPane from "./MonacoPane.vue";
-import { jsonParseErrorPosition, stringifyJsonWithSortedKeys } from "../utils/jsonProcess";
+import {
+  jsonParseErrorPosition,
+  transformJsonText,
+  type JsonOperation,
+} from "../utils/jsonProcess";
 import { canEnterJsonTree } from "../utils/jsonProcessTree";
 import { parseJsonErrorLocation } from "../utils/jsonSchema";
 import { formatBytes, jsonTextStats, type JsonTextStats } from "../utils/jsonProcessStats";
@@ -118,6 +143,12 @@ interface MonacoPaneApi {
 }
 
 type InputMode = "text" | "tree";
+
+const PASTE_RESULT_LABELS: Record<JsonOperation, string> = {
+  format: "格式化",
+  minify: "压缩",
+  sort: "排序",
+};
 
 const INPUT_MODE_OPTIONS = [
   { label: "文本", value: "text" },
@@ -135,11 +166,17 @@ const outputEditorRef = ref<MonacoPaneApi | null>(null);
 // 模式不持久化:面板经 <component :is> 切换即卸载,重挂载重置为文本属预期
 const inputMode = ref<InputMode>("text");
 const outputMode = ref<InputMode>("text");
+// 处理方式是持续生效的模式而非一次性动作;重挂载默认回到格式化(Q2 约定)
+const activeOperation = ref<JsonOperation>("format");
 const inputTreeValue = shallowRef<unknown>(null);
 // 最近一次树编辑回写的 input 文本;不一致的 input 变化视为外部写入(换文档)
 let lastWrittenBack: string | null = null;
 // 输入体量统计防抖(大文档避免每次按键全量解析遍历,与数组过滤 300ms 一致)
 let statsTimer: ReturnType<typeof setTimeout> | null = null;
+
+// 重挂载默认回到格式化;恢复的输入按默认方式重算,避免输出与高亮方式不一致
+const restoredTransform = transformJsonText(input.value, activeOperation.value);
+if (restoredTransform.ok) output.value = restoredTransform.text;
 
 // 挂载后立即计算一次(含模块级持久化恢复的内容),后续编辑走防抖
 inputStats.value = jsonTextStats(input.value);
@@ -237,25 +274,39 @@ function copyOutput() {
   });
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /**
  * 一键粘贴:读取剪贴板文本写回输入区,复用 applyExternalInput 的外部换文档路径,
- * 合法 JSON 的格式化结果自动展示到输出区。
+ * 合法 JSON 按当前处理方式生成结果并展示到输出区。
  */
 async function pasteIntoInput() {
   let text: string;
   try {
     text = await navigator.clipboard.readText();
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    ElMessage.error(`读取剪贴板失败: ${message}`);
+    ElMessage.error(`读取剪贴板失败: ${errorMessage(error)}`);
     return;
   }
   if (!text) {
     ElMessage.warning("剪贴板为空");
     return;
   }
-  const formatted = applyExternalInput(text);
-  ElMessage.success(formatted ? "已粘贴并格式化" : "已粘贴到输入区");
+  const applied = applyExternalInput(text);
+  ElMessage.success(
+    applied ? `已粘贴并${PASTE_RESULT_LABELS[activeOperation.value]}` : "已粘贴到输入区",
+  );
+}
+
+/**
+ * 粘贴自动应用当前处理方式:非法 JSON 静默保留旧输出,不打断粘贴。
+ * Monaco 的 paste 事件在内容写入后触发,直接读 input 即可拿到最新文本。
+ */
+function onInputPaste() {
+  const result = transformJsonText(input.value, activeOperation.value);
+  if (result.ok) output.value = result.text;
 }
 
 /**
@@ -264,7 +315,7 @@ async function pasteIntoInput() {
  * 定位延后到下一帧:ensureTextMode 刚切换树形→文本时 Monaco 尚未挂载。
  */
 function focusInputError(error: unknown, positionFallback: boolean) {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = errorMessage(error);
   const location =
     parseJsonErrorLocation(message) ??
     (positionFallback ? jsonParseErrorPosition(input.value, message) : null);
@@ -272,43 +323,23 @@ function focusInputError(error: unknown, positionFallback: boolean) {
   void nextTick(() => inputEditorRef.value?.focusLine(location.line, location.column));
 }
 
-function formatJson() {
+/**
+ * 切换当前处理方式并立即重算一次。三个按钮是持续生效的模式而不是一次性动作:
+ * 之后粘贴、剪贴板注入和回填都沿用当前方式。
+ */
+function selectOperation(operation: JsonOperation) {
+  activeOperation.value = operation;
   ensureTextMode();
   if (!input.value.trim()) return;
-  try {
-    const parsed = JSON.parse(input.value);
-    output.value = JSON.stringify(parsed, null, 2);
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    ElMessage.error(`JSON 解析失败: ${message}`);
-    focusInputError(error, true);
-  }
-}
 
-function minifyJson() {
-  ensureTextMode();
-  if (!input.value.trim()) return;
-  try {
-    const parsed = JSON.parse(input.value);
-    output.value = JSON.stringify(parsed);
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    ElMessage.error(`JSON 解析失败: ${message}`);
-    focusInputError(error, true);
+  const result = transformJsonText(input.value, operation);
+  if (result.ok) {
+    output.value = result.text;
+    return;
   }
-}
 
-function sortJsonFields() {
-  ensureTextMode();
-  if (!input.value.trim()) return;
-  try {
-    const parsed = JSON.parse(input.value);
-    output.value = stringifyJsonWithSortedKeys(parsed);
-  } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    ElMessage.error(`JSON 解析失败: ${message}`);
-    focusInputError(error, true);
-  }
+  ElMessage.error(`JSON 解析失败: ${errorMessage(result.error)}`);
+  focusInputError(result.error, true);
 }
 
 /**
@@ -322,25 +353,14 @@ function backfillInput() {
 }
 
 /**
- * 合法 JSON → 2 空格缩进;非法/非 JSON(如 XML/YAML)返回 null,不视为格式化产物。
- */
-function formatJsonIfValid(text: string): string | null {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * 外部文本进入(粘贴/智能注入/作为输入回填):输入区保留原文,
- * 合法 JSON 的格式化结果自动展示到输出区;返回是否产生了格式化产物。
+ * 外部文本进入(粘贴按钮/智能注入/作为输入回填):输入区保留原文,
+ * 按当前处理方式生成处理结果;返回是否成功生成了结果。
  */
 function applyExternalInput(text: string): boolean {
   input.value = text;
-  const formatted = formatJsonIfValid(text);
-  if (formatted !== null) output.value = formatted;
-  return formatted !== null;
+  const result = transformJsonText(text, activeOperation.value);
+  if (result.ok) output.value = result.text;
+  return result.ok;
 }
 
 defineExpose({ applyExternalInput });

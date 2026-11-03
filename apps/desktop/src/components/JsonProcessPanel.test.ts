@@ -29,13 +29,23 @@ describe("JsonProcessPanel source structure", () => {
 
   it("switches back to text mode before running text operations", () => {
     expect(source).toContain("function ensureTextMode()");
-    const occurrences = source.split("ensureTextMode();").length - 1;
-    expect(occurrences).toBeGreaterThanOrEqual(3);
+    expect(source).toContain("ensureTextMode();");
+    expect(source).toContain("function selectOperation");
+    expect(source.match(/@click="selectOperation\('/g)).toHaveLength(3);
   });
 
-  it("offers recursive JSON field sorting", () => {
-    expect(source).toContain('@click="sortJsonFields">字段排序</el-button>');
-    expect(source).toContain("stringifyJsonWithSortedKeys(parsed)");
+  it("treats formatting, minifying and sorting as one active operation", () => {
+    expect(source).toContain('ref<JsonOperation>("format")');
+    expect(source).toContain('aria-pressed="activeOperation');
+    expect(source).toContain("activeOperation === 'format' ? 'primary' : ''");
+    expect(source).toContain('@paste="onInputPaste"');
+    expect(source).toContain("transformJsonText(input.value, activeOperation.value)");
+  });
+
+  it("offers recursive JSON field sorting through the active operation", () => {
+    expect(source).toContain("@click=\"selectOperation('sort')\"");
+    expect(source).toContain(">字段排序</el-button");
+    expect(source).toContain("transformJsonText");
   });
 
   it("mounts the editable tree on the input side with depth 2", () => {

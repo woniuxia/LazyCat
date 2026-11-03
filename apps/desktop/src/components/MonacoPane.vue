@@ -25,10 +25,12 @@ const props = withDefaults(
 const emit = defineEmits<{
   (event: "update:modelValue", value: string): void;
   (event: "error", message: string): void;
+  (event: "paste"): void;
 }>();
 
 const container = ref<HTMLElement | null>(null);
 let editor: monaco.editor.IStandaloneCodeEditor | null = null;
+let pasteDisposable: { dispose(): void } | null = null;
 let suppressEmit = false;
 
 function errorMessage(error: unknown): string {
@@ -58,6 +60,9 @@ onMounted(() => {
       if (suppressEmit || !editor) return;
       emit("update:modelValue", editor.getValue());
     });
+
+    // 粘贴事件在内容写入后触发，父组件可直接读取最新 modelValue
+    pasteDisposable = editor.onDidPaste(() => emit("paste"));
   } catch (error) {
     emit("error", "Monaco 初始化失败：" + errorMessage(error));
   }
@@ -128,6 +133,8 @@ watch(
 );
 
 onBeforeUnmount(() => {
+  pasteDisposable?.dispose();
+  pasteDisposable = null;
   if (editor) {
     editor.dispose();
     editor = null;

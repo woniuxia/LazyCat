@@ -23,7 +23,7 @@ import JsonSchemaPanel from "./JsonSchemaPanel.vue";
 import { workbenchTabState, type JsonWorkbenchTab } from "./workbenchTabState";
 
 interface JsonProcessPanelApi {
-  applyExternalInput(text: string): void;
+  applyExternalInput(text: string): boolean;
 }
 
 const activeTab = ref<JsonWorkbenchTab>(workbenchTabState.json);

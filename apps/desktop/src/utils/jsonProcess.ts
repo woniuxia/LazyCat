@@ -1,5 +1,11 @@
 import type { JsonLocation } from "./jsonSchema";
 
+/** JSON→JSON 处理方式：工作台同一时间只有一种处于生效状态。 */
+export type JsonOperation = "format" | "minify" | "sort";
+
+/** 解析并转换的结果：非法 JSON 不抛异常，由调用方决定提示还是静默。 */
+export type JsonTransformResult = { ok: true; text: string } | { ok: false; error: unknown };
+
 /**
  * 浏览器端 JSON.parse 的错误是 V8 风格、只有字符偏移没有行列
  * （如 "Unexpected token } in JSON at position 12"），且 "Unexpected end of JSON input"
@@ -38,4 +44,32 @@ export function stringifyJsonWithSortedKeys(value: unknown, space = 2): string {
 
   collectKeys(value);
   return JSON.stringify(value, [...keys].sort(), space);
+}
+
+/** 按处理方式序列化 JSON 值；format/minify/sort 共用一个入口，避免三处语义漂移。 */
+export function stringifyJsonForOperation(
+  value: unknown,
+  operation: JsonOperation,
+  space = 2,
+): string {
+  switch (operation) {
+    case "format":
+      return JSON.stringify(value, null, space);
+    case "minify":
+      return JSON.stringify(value);
+    case "sort":
+      return stringifyJsonWithSortedKeys(value, space);
+  }
+}
+
+/**
+ * 解析文本并按处理方式序列化；解析失败返回错误而不是抛出。
+ * 自动路径（粘贴）据此静默跳过，显式路径再取 error 做提示与定位。
+ */
+export function transformJsonText(text: string, operation: JsonOperation): JsonTransformResult {
+  try {
+    return { ok: true, text: stringifyJsonForOperation(JSON.parse(text), operation) };
+  } catch (error) {
+    return { ok: false, error };
+  }
 }

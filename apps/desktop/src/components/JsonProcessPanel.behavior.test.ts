@@ -48,7 +48,7 @@ vi.mock("./MonacoPane.vue", async () => {
         ariaLabel: { type: String, default: "代码编辑器" },
         wordWrap: { type: Boolean, default: false },
       },
-      emits: ["update:modelValue"],
+      emits: ["update:modelValue", "paste"],
       setup(props, { attrs, emit, expose }) {
         expose({
           focusLine(line: number, column = 1) {
@@ -67,6 +67,7 @@ vi.mock("./MonacoPane.vue", async () => {
             "data-monaco": props.ariaLabel,
             onInput: (event: Event) =>
               emit("update:modelValue", (event.target as HTMLTextAreaElement).value),
+            onPaste: () => emit("paste"),
           });
       },
     }),
@@ -159,6 +160,11 @@ function mountPanel(): HTMLElement {
   return root;
 }
 
+function unmountLast() {
+  const mounted = mountedApps.pop();
+  mounted?.app.unmount();
+}
+
 async function settle() {
   await nextTick();
   await Promise.resolve();
@@ -186,6 +192,16 @@ async function setInput(root: HTMLElement, value: string) {
   if (!input) throw new Error("输入区 Monaco textarea 不存在");
   input.value = value;
   input.dispatchEvent(new Event("input", { bubbles: true }));
+  await nextTick();
+}
+
+/** 模拟 Monaco 的粘贴顺序:先内容变更,再触发 paste 事件。 */
+async function pasteInput(root: HTMLElement, value: string) {
+  const input = inputTextarea(root);
+  if (!input) throw new Error("输入区 Monaco textarea 不存在");
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("paste", { bubbles: true }));
   await nextTick();
 }
 
@@ -241,9 +257,9 @@ describe("JsonProcessPanel 作为输入回填", () => {
 
     button(root, "as-input")!.click();
     await settle();
-    // 输入区保留压缩原文,回填后输出区自动变为格式化产物
+    // 输入区保留压缩原文,当前处理方式仍是压缩,回填后输出区保持压缩结果
     expect(inputTextarea(root)!.value).toBe('{"a":1,"b":2}');
-    expect(outputTextarea(root)!.value).toBe('{\n  "a": 1,\n  "b": 2\n}');
+    expect(outputTextarea(root)!.value).toBe('{"a":1,"b":2}');
   });
 
   it("keeps tree mode on a valid backfill and falls back to text when the gate rejects", async () => {
@@ -364,6 +380,90 @@ describe("JsonProcessPanel 一键粘贴", () => {
     button(root, "paste-input")!.click();
     await settle();
     expect(harness.error).toHaveBeenCalledWith(expect.stringContaining("读取剪贴板失败"));
+  });
+});
+
+describe("JsonProcessPanel 当前处理方式", () => {
+  it("defaults to formatting and marks the active mode", async () => {
+    const root = mountPanel();
+    expect(button(root, "format-json")!.getAttribute("aria-pressed")).toBe("true");
+    expect(button(root, "minify-json")!.getAttribute("aria-pressed")).toBe("false");
+    expect(button(root, "sort-fields")!.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("switches the active mode and applies it to later pastes", async () => {
+    const root = mountPanel();
+
+    await pasteInput(root, '{"b":2,"a":1}');
+    expect(outputTextarea(root)!.value).toBe('{\n  "b": 2,\n  "a": 1\n}');
+
+    button(root, "minify-json")!.click();
+    await settle();
+    expect(button(root, "minify-json")!.getAttribute("aria-pressed")).toBe("true");
+    expect(button(root, "format-json")!.getAttribute("aria-pressed")).toBe("false");
+    expect(outputTextarea(root)!.value).toBe('{"b":2,"a":1}');
+
+    await pasteInput(root, '{"d": 4, "c": 3}');
+    expect(outputTextarea(root)!.value).toBe('{"d":4,"c":3}');
+
+    button(root, "sort-fields")!.click();
+    await settle();
+    expect(button(root, "sort-fields")!.getAttribute("aria-pressed")).toBe("true");
+    expect(outputTextarea(root)!.value).toBe('{\n  "c": 3,\n  "d": 4\n}');
+
+    await pasteInput(root, '{"z":1,"a":2}');
+    expect(outputTextarea(root)!.value).toBe('{\n  "a": 2,\n  "z": 1\n}');
+  });
+
+  it("switches mode on empty input without reporting a parse failure", async () => {
+    const root = mountPanel();
+    button(root, "minify-json")!.click();
+    await settle();
+    expect(button(root, "minify-json")!.getAttribute("aria-pressed")).toBe("true");
+    expect(harness.error).not.toHaveBeenCalled();
+    expect(outputTextarea(root)!.value).toBe("");
+  });
+
+  it("keeps the previous output when an automatic paste is invalid", async () => {
+    const root = mountPanel();
+    await pasteInput(root, '{"a":1}');
+    expect(outputTextarea(root)!.value).toBe('{\n  "a": 1\n}');
+
+    harness.error.mockClear();
+    harness.warning.mockClear();
+    harness.success.mockClear();
+
+    await pasteInput(root, '{"a":');
+    expect(inputTextarea(root)!.value).toBe('{"a":');
+    expect(outputTextarea(root)!.value).toBe('{\n  "a": 1\n}');
+    expect(harness.error).not.toHaveBeenCalled();
+    expect(harness.warning).not.toHaveBeenCalled();
+    expect(harness.success).not.toHaveBeenCalled();
+  });
+
+  it("resets to formatting on remount and recomputes the restored output", async () => {
+    const root = mountPanel();
+    await setInput(root, '{"b":2,"a":1}');
+    button(root, "minify-json")!.click();
+    await settle();
+    expect(outputTextarea(root)!.value).toBe('{"b":2,"a":1}');
+
+    unmountLast();
+    const nextRoot = mountPanel();
+    expect(button(nextRoot, "format-json")!.getAttribute("aria-pressed")).toBe("true");
+    expect(inputTextarea(nextRoot)!.value).toBe('{"b":2,"a":1}');
+    expect(outputTextarea(nextRoot)!.value).toBe('{\n  "b": 2,\n  "a": 1\n}');
+  });
+
+  it("applies the active mode to the paste button and its toast", async () => {
+    const root = mountPanel();
+    clipboardRead.mockResolvedValue('{"b":2,"a":1}');
+    button(root, "sort-fields")!.click();
+    await settle();
+    button(root, "paste-input")!.click();
+    await settle();
+    expect(outputTextarea(root)!.value).toBe('{\n  "a": 1,\n  "b": 2\n}');
+    expect(harness.success).toHaveBeenCalledWith("已粘贴并排序");
   });
 });
 
