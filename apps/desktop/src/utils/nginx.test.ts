@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import type { NginxModel } from "../types/nginx";
 import {
   applyTypeChange,
   createRoute,
@@ -14,10 +13,6 @@ import {
   toPayload,
   validateModel,
 } from "./nginx";
-
-function copy(model: NginxModel): NginxModel {
-  return structuredClone(model);
-}
 
 describe("nginx presets", () => {
   it("creates a pure proxy without a static root", () => {
@@ -174,6 +169,49 @@ describe("nginx model validation", () => {
 });
 
 describe("nginx payload", () => {
+  it("keeps the camelCase keys the Rust model expects", () => {
+    const payload = toPayload(presetFor("multi_route"));
+    expect(Object.keys(payload).sort()).toEqual(
+      [
+        "accessLog",
+        "clientMaxBodySize",
+        "errorLog",
+        "gzip",
+        "index",
+        "listen",
+        "root",
+        "routes",
+        "serverName",
+        "spaFallback",
+        "staticCache",
+        "type",
+        "upstreams",
+      ].sort(),
+    );
+    expect(Object.keys(payload.accessLog).sort()).toEqual(["enabled", "format", "path"]);
+    expect(Object.keys(payload.errorLog).sort()).toEqual(["enabled", "level", "path"]);
+    expect(Object.keys(payload.routes[0]).sort()).toEqual(
+      [
+        "bodyBuffering",
+        "cors",
+        "corsOrigins",
+        "prefix",
+        "stripPrefix",
+        "timeoutSeconds",
+        "upstream",
+      ].sort(),
+    );
+
+    const withGroup = toPayload(presetFor("load_balance"));
+    expect(Object.keys(withGroup.upstreams[0]).sort()).toEqual([
+      "keepalive",
+      "method",
+      "name",
+      "servers",
+    ]);
+    expect(Object.keys(withGroup.upstreams[0].servers[0]).sort()).toEqual(["address", "weight"]);
+  });
+
   it("trims values without mutating the model", () => {
     const model = presetFor("static_api");
     model.serverName = "  example.com ";
