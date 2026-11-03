@@ -49,11 +49,7 @@
       </div>
 
       <div class="nginx-nodes">
-        <div
-          v-for="(server, serverIndex) in group.servers"
-          :key="serverIndex"
-          class="nginx-node"
-        >
+        <div v-for="(server, serverIndex) in group.servers" :key="serverIndex" class="nginx-node">
           <el-input
             :model-value="server.address"
             placeholder="127.0.0.1:8080"

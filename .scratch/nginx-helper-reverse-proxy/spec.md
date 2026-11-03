@@ -57,8 +57,15 @@ Nginx 助手目前只有一种配置形态：静态目录 + SPA 回退 + 固定�
     "accessLog": { "enabled": true, "format": "main", "path": "/var/log/nginx/access.log" },
     "errorLog": { "enabled": true, "level": "warn", "path": "/var/log/nginx/error.log" },
     "routes": [
-      { "prefix": "/api/", "upstream": "http://127.0.0.1:8080", "stripPrefix": false,
-        "cors": false, "corsOrigins": "*", "timeoutSeconds": 60, "bodyBuffering": true }
+      {
+        "prefix": "/api/",
+        "upstream": "http://127.0.0.1:8080",
+        "stripPrefix": false,
+        "cors": false,
+        "corsOrigins": "*",
+        "timeoutSeconds": 60,
+        "bodyBuffering": true
+      }
     ],
     "upstreams": []
   }
@@ -66,19 +73,19 @@ Nginx 助手目前只有一种配置形态：静态目录 + SPA 回退 + 固定�
 
 - 类型预填与生成范围（默认值沿用现值）：
 
-  | 类型 | 预填 | 可见区块 | 生成范围 |
-  | --- | --- | --- | --- |
-  | 纯反代 `pure_proxy` | `root` 空；路由 `/` → `http://127.0.0.1:8080` | 服务器、单路由、高级 | 服务器 + 第一条路由；不输出静态块与上游组 |
-  | 静态 + API `static_api` | `root` `/var/www/app/dist`；路由 `/api/` → `http://127.0.0.1:8080`；SPA 回退开 | 服务器、静态、单路由、高级 | 服务器 + 静态块 + 第一条路由；不输出上游组 |
-  | 多路由 `multi_route` | `root` 默认；路由 `/api/` → `:8080`、`/files/` → `:8081` | 服务器、静态、路由列表、上游组、高级 | 全部路由与上游组；静态块在 `root` 非空时输出 |
+  | 类型                    | 预填                                                                                                        | 可见区块                             | 生成范围                                     |
+  | ----------------------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------ | -------------------------------------------- |
+  | 纯反代 `pure_proxy`     | `root` 空；路由 `/` → `http://127.0.0.1:8080`                                                               | 服务器、单路由、高级                 | 服务器 + 第一条路由；不输出静态块与上游组    |
+  | 静态 + API `static_api` | `root` `/var/www/app/dist`；路由 `/api/` → `http://127.0.0.1:8080`；SPA 回退开                              | 服务器、静态、单路由、高级           | 服务器 + 静态块 + 第一条路由；不输出上游组   |
+  | 多路由 `multi_route`    | `root` 默认；路由 `/api/` → `:8080`、`/files/` → `:8081`                                                    | 服务器、静态、路由列表、上游组、高级 | 全部路由与上游组；静态块在 `root` 非空时输出 |
   | 负载均衡 `load_balance` | `root` 空；上游组 `backend`（`127.0.0.1:8080`、`127.0.0.1:8081`，轮询，keepalive 32）；路由 `/` → `backend` | 服务器、静态、路由列表、上游组、高级 | 全部路由与上游组；静态块在 `root` 非空时输出 |
-  | 纯静态 `static_only` | `root` 默认；无路由 | 服务器、静态、高级 | 服务器 + 静态块；不输出路由与上游组 |
+  | 纯静态 `static_only`    | `root` 默认；无路由                                                                                         | 服务器、静态、高级                   | 服务器 + 静态块；不输出路由与上游组          |
 
 - 生成范围规则：静态块只在当前类型包含静态区且 `root` 非空时输出；纯反代恒不输出静态块。路由方面，纯反代与静态 + API 只输出第一条，多路由与负载均衡输出全部，纯静态不输出。上游组只有多路由与负载均衡输出，且只输出被路由引用的组。字段校验随之收紧：纯反代要求至少一条路由，静态 + API 与纯静态要求 `root` 非空，多路由与负载均衡要求至少一条路由。
 
 - 类型切换绝不静默丢数据：模型原样保留，只切换可见性。若当前类型隐藏了路由或上游组，在对应区块位置显示一条提示，列出被隐藏的前缀/组名和数量，并说明切换为「多路由」才能编辑与参与生成。
 - 前缀归一化：路由前缀补前导 `/` 与结尾 `/`（`api` → `/api/`），去重后使用；空白前缀视为无效，由字段校验拦截，不做静默兜底。
-- 生成产物按 `conf.d/*.conf` 片段组织：需要 http 上下文的 `upstream` 块与 `log_format` 放在最前，并输出一行注释说明"以下内容需位于 http 上下文（conf.d/*.conf 默认满足）"；随后是一个 `server` 块。2 空格缩进，块之间空一行。`accessLog.format` 为 `json` 时生成具体 `log_format json escape=json '...'`，不再提示用户自行定义。
+- 生成产物按 `conf.d/*.conf` 片段组织：需要 http 上下文的 `upstream` 块与 `log_format` 放在最前，并输出一行注释说明"以下内容需位于 http 上下文（conf.d/\*.conf 默认满足）"；随后是一个 `server` 块。2 空格缩进，块之间空一行。`accessLog.format` 为 `json` 时生成具体 `log_format json escape=json '...'`，不再提示用户自行定义。
 - 每条路由的输出指令：`proxy_pass`；`proxy_http_version 1.1`；`Host $host`、`X-Real-IP $remote_addr`、`X-Forwarded-For $proxy_add_x_forwarded_for`、`X-Forwarded-Proto $scheme`、`X-Forwarded-Port $server_port`；`proxy_connect_timeout 5s` 与 `proxy_read_timeout`/`proxy_send_timeout`（取 `timeoutSeconds`）。`bodyBuffering` 关闭时追加 `proxy_request_buffering off`。`stripPrefix` 开启时输出 `rewrite ^<prefix>(.*)$ /$1 break;` 并保持 `proxy_pass` 不带 URI。上游是上游组时追加 `proxy_set_header Connection ""`（keepalive 必需）。
 - `cors` 开启时在路由内输出 `Access-Control-Allow-Origin`（`corsOrigins`，默认 `*`）、`Access-Control-Allow-Methods`、`Access-Control-Allow-Headers` 和 `Access-Control-Max-Age`，并用 `if ($request_method = OPTIONS) { ... return 204; }` 处理预检；不生成 `Access-Control-Allow-Credentials`。
 - `staticCache` 开启时只在 `/assets/`、`/static/`、`/fonts/`、`/img/` 前缀下匹配静态资源（正则 location），输出 `add_header Cache-Control "public, max-age=2592000, immutable"`（不叠加 `expires`，避免产生重复的 `Cache-Control` 头）；不使用会抢走 API 路由的全局后缀正则。
@@ -96,25 +103,25 @@ Nginx 助手目前只有一种配置形态：静态目录 + SPA 回退 + 固定�
 
 ### 校验规则（扩展后的本地 lint）
 
-| 规则 | 级别 |
-| --- | --- |
-| 花括号不平衡或存在多余 `}` | error |
-| 非块指令行缺少分号 | error |
-| 缺少 `server` 块 | error |
-| 两个 `location` 前缀完全相同 | error |
-| `proxy_pass` 使用的上游组名未定义（无协议头且不像主机名） | error |
-| `upstream` 块没有任何 `server` 节点 | error |
-| 同名 `upstream` 重复定义 | error |
-| 节点端口超出 1–65535 | error |
-| 定义了 `upstream` 但没有路由引用 | warn |
-| `location` 前缀互相包含 | warn |
-| `proxy_pass` 带 URI 且与 `location` 前缀重复（重复前缀风险） | warn |
-| 存在静态根但 `location /` 没有 `try_files` | warn |
-| `proxy_pass` 无协议头且不是已定义上游组 | warn |
-| 代理路由缺少 `X-Forwarded-For` 或 `X-Forwarded-Proto` | warn |
-| `access_log` 使用 `json` 但未见 `log_format json` | warn |
-| `proxy_pass` 指向自身 `listen` 端口（回环风险） | warn |
-| `upstream` 节点缺少端口 | warn |
+| 规则                                                         | 级别  |
+| ------------------------------------------------------------ | ----- |
+| 花括号不平衡或存在多余 `}`                                   | error |
+| 非块指令行缺少分号                                           | error |
+| 缺少 `server` 块                                             | error |
+| 两个 `location` 前缀完全相同                                 | error |
+| `proxy_pass` 使用的上游组名未定义（无协议头且不像主机名）    | error |
+| `upstream` 块没有任何 `server` 节点                          | error |
+| 同名 `upstream` 重复定义                                     | error |
+| 节点端口超出 1–65535                                         | error |
+| 定义了 `upstream` 但没有路由引用                             | warn  |
+| `location` 前缀互相包含                                      | warn  |
+| `proxy_pass` 带 URI 且与 `location` 前缀重复（重复前缀风险） | warn  |
+| 存在静态根但 `location /` 没有 `try_files`                   | warn  |
+| `proxy_pass` 无协议头且不是已定义上游组                      | warn  |
+| 代理路由缺少 `X-Forwarded-For` 或 `X-Forwarded-Proto`        | warn  |
+| `access_log` 使用 `json` 但未见 `log_format json`            | warn  |
+| `proxy_pass` 指向自身 `listen` 端口（回环风险）              | warn  |
+| `upstream` 节点缺少端口                                      | warn  |
 
 ## Testing Decisions
 

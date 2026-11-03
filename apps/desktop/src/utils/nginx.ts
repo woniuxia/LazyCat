@@ -89,7 +89,11 @@ export function proxyTypeConfig(type: NginxProxyType): NginxProxyTypeConfig {
   return PROXY_TYPE_CONFIGS[type];
 }
 
-export function createRoute(prefix: string, upstream: string, overrides: Partial<NginxRoute> = {}): NginxRoute {
+export function createRoute(
+  prefix: string,
+  upstream: string,
+  overrides: Partial<NginxRoute> = {},
+): NginxRoute {
   return {
     prefix,
     upstream,
@@ -193,7 +197,9 @@ export function hiddenSummary(model: NginxModel): NginxHiddenSummary {
   const config = proxyTypeConfig(model.type);
   const visibleRoutes = emittedRoutes(model);
   const hiddenRoutes = config.routes
-    ? model.routes.slice(visibleRoutes.length).map((route) => route.prefix.trim() || "（未命名前缀）")
+    ? model.routes
+        .slice(visibleRoutes.length)
+        .map((route) => route.prefix.trim() || "（未命名前缀）")
     : model.routes.map((route) => route.prefix.trim() || "（未命名前缀）");
   const visibleUpstreams = new Set(emittedUpstreams(model).map((group) => group.name.trim()));
   const hiddenUpstreams = config.upstreams
@@ -307,7 +313,11 @@ export function validateModel(model: NginxModel): string[] {
     if (route.cors && !route.corsOrigins.trim()) {
       errors.push(`第 ${ordinal} 条路由启用了 CORS，允许来源不能为空`);
     }
-    if (!Number.isInteger(route.timeoutSeconds) || route.timeoutSeconds < 1 || route.timeoutSeconds > 86400) {
+    if (
+      !Number.isInteger(route.timeoutSeconds) ||
+      route.timeoutSeconds < 1 ||
+      route.timeoutSeconds > 86400
+    ) {
       errors.push(`第 ${ordinal} 条路由的超时需在 1-86400 秒之间`);
     }
   });

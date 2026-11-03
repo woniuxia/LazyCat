@@ -159,8 +159,9 @@
             </div>
           </div>
           <p class="setting-hint">
-            关闭访问日志会生成 <code>access_log off;</code>；关闭错误日志则不输出该行并沿用上层配置。
-            使用 <code>json</code> 格式时会在片段顶部生成 <code>log_format json</code>。
+            关闭访问日志会生成
+            <code>access_log off;</code>；关闭错误日志则不输出该行并沿用上层配置。 使用
+            <code>json</code> 格式时会在片段顶部生成 <code>log_format json</code>。
           </p>
         </section>
       </div>
@@ -209,7 +210,9 @@
         <div v-if="generated.config && issueSummary.sorted.length" class="nginx-issues">
           <div class="nginx-issues__title">校验问题</div>
           <div v-for="(issue, index) in issueSummary.sorted" :key="index" class="nginx-issue">
-            <span class="nginx-issue__line">{{ issue.line > 0 ? `第 ${issue.line} 行` : "全局" }}</span>
+            <span class="nginx-issue__line">{{
+              issue.line > 0 ? `第 ${issue.line} 行` : "全局"
+            }}</span>
             <el-tag
               size="small"
               effect="plain"
@@ -257,11 +260,7 @@
                   粘贴配置的问题（{{ pasteSummary.errors }} 错误 /
                   {{ pasteSummary.warnings }} 警告）
                 </div>
-                <div
-                  v-for="(issue, index) in pasteSummary.sorted"
-                  :key="index"
-                  class="nginx-issue"
-                >
+                <div v-for="(issue, index) in pasteSummary.sorted" :key="index" class="nginx-issue">
                   <span class="nginx-issue__line">{{
                     issue.line > 0 ? `第 ${issue.line} 行` : "全局"
                   }}</span>
