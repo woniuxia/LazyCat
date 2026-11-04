@@ -154,6 +154,12 @@ fn suppress_clipboard_hash(content_hash: &str) -> Result<(), String> {
     suppress_clipboard_hashes(std::iter::once(content_hash.to_string()))
 }
 
+/// 应用自身把图片写回剪贴板后，按写入图像的内容 hash 登记一次性抑制，
+/// 避免 Inbox 采集到同一张图再生成重复记录。
+pub(crate) fn suppress_clipboard_image(png_bytes: &[u8]) -> Result<(), String> {
+    suppress_clipboard_hash(&hash_bytes(png_bytes))
+}
+
 fn suppress_clipboard_hashes<I>(content_hashes: I) -> Result<(), String>
 where
     I: IntoIterator<Item = String>,
@@ -376,7 +382,8 @@ fn action_copy_image(payload: &Value) -> Result<Value, String> {
     if !image_path.is_file() {
         return Err("图像路径必须是文件".to_string());
     }
-    copy_image_file_to_clipboard(&image_path)?;
+    let clipboard_png = crate::clipboard::copy_image_file(&image_path)?;
+    suppress_clipboard_image(&clipboard_png)?;
     Ok(json!({ "ok": true }))
 }
 
@@ -1268,101 +1275,6 @@ fn hash_bytes(bytes: &[u8]) -> String {
     let mut hasher = Hasher::new();
     hasher.update(bytes);
     hasher.finalize().to_hex().to_string()
-}
-
-#[cfg(windows)]
-fn copy_image_file_to_clipboard(path: &Path) -> Result<(), String> {
-    use std::{mem, ptr};
-    use windows_sys::Win32::Foundation::GlobalFree;
-    use windows_sys::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_RGB};
-    use windows_sys::Win32::System::DataExchange::{EmptyClipboard, SetClipboardData};
-    use windows_sys::Win32::System::Memory::{
-        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
-    };
-
-    const CF_DIB: u32 = 8;
-
-    let file_bytes = fs::read(path).map_err(|e| format!("read image file failed: {e}"))?;
-    let image = image::load_from_memory(&file_bytes)
-        .map_err(|e| format!("decode image file failed: {e}"))?;
-    let mut png_bytes = Vec::new();
-    image
-        .write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
-        .map_err(|e| format!("encode clipboard image failed: {e}"))?;
-    suppress_clipboard_hash(&hash_bytes(&png_bytes))?;
-
-    let rgba = image.to_rgba8();
-    let (width, height) = rgba.dimensions();
-    if width == 0 || height == 0 {
-        return Err("图像尺寸无效".to_string());
-    }
-
-    let mut dib_pixels = Vec::with_capacity((width * height * 4) as usize);
-    for y in (0..height).rev() {
-        for x in 0..width {
-            let [r, g, b, a] = rgba.get_pixel(x, y).0;
-            dib_pixels.extend_from_slice(&[b, g, r, a]);
-        }
-    }
-
-    let header = BITMAPINFOHEADER {
-        biSize: mem::size_of::<BITMAPINFOHEADER>() as u32,
-        biWidth: width as i32,
-        biHeight: height as i32,
-        biPlanes: 1,
-        biBitCount: 32,
-        biCompression: BI_RGB,
-        biSizeImage: dib_pixels.len() as u32,
-        biXPelsPerMeter: 0,
-        biYPelsPerMeter: 0,
-        biClrUsed: 0,
-        biClrImportant: 0,
-    };
-
-    let header_size = mem::size_of::<BITMAPINFOHEADER>();
-    let total_size = header_size + dib_pixels.len();
-
-    unsafe {
-        let handle = GlobalAlloc(GMEM_MOVEABLE, total_size);
-        if handle.is_null() {
-            return Err("allocate clipboard image failed".to_string());
-        }
-
-        let buffer = GlobalLock(handle) as *mut u8;
-        if buffer.is_null() {
-            GlobalFree(handle);
-            return Err("lock clipboard image failed".to_string());
-        }
-
-        ptr::copy_nonoverlapping(
-            (&header as *const BITMAPINFOHEADER).cast::<u8>(),
-            buffer,
-            header_size,
-        );
-        ptr::copy_nonoverlapping(
-            dib_pixels.as_ptr(),
-            buffer.add(header_size),
-            dib_pixels.len(),
-        );
-        GlobalUnlock(handle);
-
-        let _guard = crate::clipboard::ClipboardGuard::open()?;
-        if EmptyClipboard() == 0 {
-            GlobalFree(handle);
-            return Err("clear clipboard failed".to_string());
-        }
-        if SetClipboardData(CF_DIB, handle).is_null() {
-            GlobalFree(handle);
-            return Err("set clipboard image failed".to_string());
-        }
-    }
-
-    Ok(())
-}
-
-#[cfg(not(windows))]
-fn copy_image_file_to_clipboard(_path: &Path) -> Result<(), String> {
-    Err("当前平台暂不支持复制图像到系统剪贴板".to_string())
 }
 
 fn parse_datetime(value: &str) -> Option<DateTime<Utc>> {

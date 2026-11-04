@@ -2,7 +2,30 @@
 
 适用范围：尚不足以独立成域的工具与通用纯函数模式。
 
-关键词：`JsonTreeViewer`、`JSON 工作台`、`Base64`、`snippets`、`text`
+关键词：`JsonTreeViewer`、`JSON 工作台`、`Base64`、`snippets`、`text`、`图片预览`
+
+## 2026-11-04：工具内本地图片预览不依赖 asset 协议
+
+**场景**：图片处理面板需要在应用内展示用户随手选的本地图片，包括源图与转换/压缩的输出文件。
+
+**问题**：`convertFileSrc()` 指向的任意路径不在 assetProtocol scope 内——静态 scope 只有 `**/attachments/**`，运行时也只对附件目录 `allow_directory`，请求被窗口拒绝后预览区只剩虚线空框；而尺寸、大小、格式走 IPC 仍正常显示，容易被误判成预览样式问题。给结果预览拼 `?v=时间戳` 也治不了根因。
+
+**解决**：预览统一由后端解码文件并返回缩略图 data URL（最长边 1024，含透明像素用 PNG，否则 JPEG q85）。`tool:image:info` 返回 `previewDataUrl`，缩略图失败时返回 `previewError` 由界面显式呈现；结果预览对落盘后的输出文件重新取一次 info，保证看到的是真实编码结果。
+
+**关键点**：asset 协议是有意收紧的放行面，不要为了预览开全盘或按用户选择动态放行；现有 CSP 已允许 `img-src data:`，WebView 不支持的 TIFF 也一并解决。出现"图片空白但字段正常"时，先查 asset 协议 scope，再查样式。
+
+**涉及文件**：
+
+- `apps/desktop/src-tauri/src/tools/image.rs`
+- `apps/desktop/src/components/ImagePanel.vue`
+- `docs/adr/0012-image-preview-via-backend-thumbnail.md`
+
+**验证**：
+
+- `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --lib tools::image`
+- `pnpm --filter @lazycat/desktop test -- src/components/ImagePanel.behavior.test.ts`
+
+**使用次数**：0
 
 ## 通用 JSON 树遍历留在纯函数层
 

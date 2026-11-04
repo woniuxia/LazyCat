@@ -307,6 +307,7 @@ const CHANNEL_MAP: Record<string, { domain: string; action: string }> = {
   "tool:image:convert": { domain: "image", action: "convert" },
   "tool:image:compress": { domain: "image", action: "compress" },
   "tool:image:info": { domain: "image", action: "info" },
+  "tool:image:copy": { domain: "image", action: "copy" },
   "tool:hosts:save": { domain: "hosts", action: "save" },
   "tool:hosts:list": { domain: "hosts", action: "list" },
   "tool:hosts:delete": { domain: "hosts", action: "delete" },

@@ -1,14 +1,19 @@
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use image::codecs::png::{CompressionType, FilterType};
 use image::{AnimationDecoder, DynamicImage, ImageFormat, ImageReader};
 use serde_json::{json, Value};
 use std::fs;
-use std::io::BufReader;
+use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-const ACTIONS: &[&str] = &["convert", "compress", "info"];
+const ACTIONS: &[&str] = &["convert", "compress", "info", "copy"];
 const MAX_COMPRESS_INPUT_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_COMPRESS_PIXELS: u64 = 50_000_000;
+/// 预览缩略图最长边。界面预览框最大宽度约 300px，1024 足够 2 倍屏清晰度，
+/// 同时把 data URL 体积控制在数百 KB 量级。
+const PREVIEW_MAX_EDGE: u32 = 1024;
+const PREVIEW_JPEG_QUALITY: u8 = 85;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum EncodedFormat {
@@ -31,6 +36,7 @@ pub fn execute(action: &str, payload: &Value) -> Result<Value, String> {
         "convert" => image_convert(payload),
         "compress" => image_compress(payload),
         "info" => image_info(payload),
+        "copy" => image_copy(payload),
         _ => Err(format!("unsupported image action: {action}")),
     }
 }
@@ -133,12 +139,68 @@ fn image_info(payload: &Value) -> Result<Value, String> {
     }
     let metadata = fs::metadata(&input_path).map_err(|e| format!("stat failed: {e}"))?;
     let (format, img) = load_image(&input_path)?;
+    // 预览是元数据接口的附加能力：缩略图生成失败不影响尺寸/大小/格式，
+    // 失败原因单独返回，由界面显式呈现，不静默降级成空白。
+    let (preview_data_url, preview_error) = match thumbnail_data_url(&img) {
+        Ok(url) => (Some(url), None),
+        Err(error) => (None, Some(error)),
+    };
     Ok(json!({
         "width": img.width(),
         "height": img.height(),
         "size": metadata.len(),
-        "format": format_label(format)
+        "format": format_label(format),
+        "previewDataUrl": preview_data_url,
+        "previewError": preview_error
     }))
+}
+
+fn image_copy(payload: &Value) -> Result<Value, String> {
+    let path = required_path(payload, "path")?;
+    if !path.exists() {
+        return Err("图片文件不存在".into());
+    }
+    if !path.is_file() {
+        return Err("图片路径必须是文件".into());
+    }
+    let clipboard_png = crate::clipboard::copy_image_file(&path)?;
+    crate::tools::inbox::suppress_clipboard_image(&clipboard_png)?;
+    Ok(json!({ "ok": true }))
+}
+
+/// 生成界面预览用的缩略图 data URL：最长边压到 `PREVIEW_MAX_EDGE`，
+/// 含透明像素用 PNG 保留透明度，否则用 JPEG 控制体积。
+fn thumbnail_data_url(image: &DynamicImage) -> Result<String, String> {
+    let longest_edge = image.width().max(image.height());
+    if longest_edge == 0 {
+        return Err("图片尺寸无效".into());
+    }
+    let thumbnail = if longest_edge > PREVIEW_MAX_EDGE {
+        let scale = f64::from(PREVIEW_MAX_EDGE) / f64::from(longest_edge);
+        let width = ((f64::from(image.width()) * scale).round() as u32).max(1);
+        let height = ((f64::from(image.height()) * scale).round() as u32).max(1);
+        image.resize_exact(width, height, image::imageops::FilterType::Lanczos3)
+    } else {
+        image.clone()
+    };
+
+    let mut bytes = Vec::new();
+    let mime = if image_has_transparency(&thumbnail) {
+        thumbnail
+            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
+            .map_err(|e| format!("生成预览失败：编码 PNG 出错（{e}）"))?;
+        "image/png"
+    } else {
+        thumbnail
+            .to_rgb8()
+            .write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+                Cursor::new(&mut bytes),
+                PREVIEW_JPEG_QUALITY,
+            ))
+            .map_err(|e| format!("生成预览失败：编码 JPEG 出错（{e}）"))?;
+        "image/jpeg"
+    };
+    Ok(format!("data:{mime};base64,{}", BASE64.encode(bytes)))
 }
 
 fn image_convert(payload: &Value) -> Result<Value, String> {
@@ -594,6 +656,64 @@ mod tests {
 
         assert!(error.contains("输出文件已存在"));
         assert_eq!(std::fs::read(&output).unwrap(), b"existing");
+    }
+
+    fn decode_preview(url: &str, expected_prefix: &str) -> image::DynamicImage {
+        let encoded = url
+            .strip_prefix(expected_prefix)
+            .unwrap_or_else(|| panic!("unexpected preview prefix: {url}"));
+        let bytes = BASE64.decode(encoded).expect("valid base64 preview");
+        image::load_from_memory(&bytes).expect("decode preview image")
+    }
+
+    #[test]
+    fn info_returns_downscaled_jpeg_preview_for_opaque_image() {
+        let dir =
+            std::env::temp_dir().join(format!("lazycat-image-preview-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let input = dir.join("preview.png");
+        image::DynamicImage::new_rgb8(2048, 1024)
+            .save_with_format(&input, ImageFormat::Png)
+            .expect("save input");
+
+        let info = execute(
+            "info",
+            &json!({ "inputPath": input.to_string_lossy().to_string() }),
+        )
+        .expect("info");
+        assert!(info["previewError"].is_null(), "{info}");
+        let url = info["previewDataUrl"].as_str().expect("preview data url");
+        assert!(url.starts_with("data:image/jpeg;base64,"), "{url}");
+
+        let thumbnail = decode_preview(url, "data:image/jpeg;base64,");
+        assert_eq!(thumbnail.width(), PREVIEW_MAX_EDGE);
+        assert_eq!(thumbnail.height(), PREVIEW_MAX_EDGE / 2);
+    }
+
+    #[test]
+    fn preview_keeps_png_and_original_size_when_no_downscale_needed() {
+        let transparent = image::DynamicImage::new_rgba8(4, 4);
+        let url = thumbnail_data_url(&transparent).expect("transparent preview");
+        assert!(url.starts_with("data:image/png;base64,"), "{url}");
+        let thumbnail = decode_preview(&url, "data:image/png;base64,");
+        assert_eq!((thumbnail.width(), thumbnail.height()), (4, 4));
+
+        let opaque = image::DynamicImage::new_rgb8(300, 200);
+        let url = thumbnail_data_url(&opaque).expect("opaque preview");
+        let thumbnail = decode_preview(&url, "data:image/jpeg;base64,");
+        assert_eq!((thumbnail.width(), thumbnail.height()), (300, 200));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn copy_rejects_non_image_file_before_touching_clipboard() {
+        let dir = std::env::temp_dir().join(format!("lazycat-image-copy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let input = dir.join("not-an-image.bin");
+        std::fs::write(&input, b"not an image").expect("write");
+
+        let error = execute("copy", &json!({ "path": input.to_string_lossy() })).unwrap_err();
+        assert!(error.contains("decode image file failed"), "{error}");
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::Duration;
 
 fn utf16_unit_count(byte_len: usize) -> Result<usize, String> {
@@ -43,6 +44,105 @@ impl Drop for ClipboardGuard {
             windows_sys::Win32::System::DataExchange::CloseClipboard();
         }
     }
+}
+
+/// 把本地图片文件写入系统剪贴板图像格式（Windows: CF_DIB）。
+///
+/// 返回写入图像的 PNG 快照字节，调用方据此登记一次性的 Inbox 回采抑制：
+/// 应用自身写回剪贴板不应在收纳箱里再生成一条重复记录。
+#[cfg(windows)]
+pub(crate) fn copy_image_file(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Cursor;
+    use std::{fs, mem, ptr};
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::Graphics::Gdi::{BITMAPINFOHEADER, BI_RGB};
+    use windows_sys::Win32::System::DataExchange::{EmptyClipboard, SetClipboardData};
+    use windows_sys::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+    };
+
+    const CF_DIB: u32 = 8;
+
+    let file_bytes = fs::read(path).map_err(|e| format!("read image file failed: {e}"))?;
+    let image = image::load_from_memory(&file_bytes)
+        .map_err(|e| format!("decode image file failed: {e}"))?;
+    let mut png_bytes = Vec::new();
+    image
+        .write_to(&mut Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+        .map_err(|e| format!("encode clipboard image failed: {e}"))?;
+
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    if width == 0 || height == 0 {
+        return Err("图像尺寸无效".to_string());
+    }
+
+    let mut dib_pixels = Vec::with_capacity((width * height * 4) as usize);
+    for y in (0..height).rev() {
+        for x in 0..width {
+            let [r, g, b, a] = rgba.get_pixel(x, y).0;
+            dib_pixels.extend_from_slice(&[b, g, r, a]);
+        }
+    }
+
+    let header = BITMAPINFOHEADER {
+        biSize: mem::size_of::<BITMAPINFOHEADER>() as u32,
+        biWidth: width as i32,
+        biHeight: height as i32,
+        biPlanes: 1,
+        biBitCount: 32,
+        biCompression: BI_RGB,
+        biSizeImage: dib_pixels.len() as u32,
+        biXPelsPerMeter: 0,
+        biYPelsPerMeter: 0,
+        biClrUsed: 0,
+        biClrImportant: 0,
+    };
+
+    let header_size = mem::size_of::<BITMAPINFOHEADER>();
+    let total_size = header_size + dib_pixels.len();
+
+    unsafe {
+        let handle = GlobalAlloc(GMEM_MOVEABLE, total_size);
+        if handle.is_null() {
+            return Err("allocate clipboard image failed".to_string());
+        }
+
+        let buffer = GlobalLock(handle) as *mut u8;
+        if buffer.is_null() {
+            GlobalFree(handle);
+            return Err("lock clipboard image failed".to_string());
+        }
+
+        ptr::copy_nonoverlapping(
+            (&header as *const BITMAPINFOHEADER).cast::<u8>(),
+            buffer,
+            header_size,
+        );
+        ptr::copy_nonoverlapping(
+            dib_pixels.as_ptr(),
+            buffer.add(header_size),
+            dib_pixels.len(),
+        );
+        GlobalUnlock(handle);
+
+        let _guard = ClipboardGuard::open()?;
+        if EmptyClipboard() == 0 {
+            GlobalFree(handle);
+            return Err("clear clipboard failed".to_string());
+        }
+        if SetClipboardData(CF_DIB, handle).is_null() {
+            GlobalFree(handle);
+            return Err("set clipboard image failed".to_string());
+        }
+    }
+
+    Ok(png_bytes)
+}
+
+#[cfg(not(windows))]
+pub(crate) fn copy_image_file(_path: &Path) -> Result<Vec<u8>, String> {
+    Err("当前平台暂不支持复制图像到系统剪贴板".to_string())
 }
 
 #[cfg(windows)]

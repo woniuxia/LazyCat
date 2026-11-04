@@ -1,17 +1,23 @@
 <template>
   <div class="panel-grid">
-    <div class="panel-grid-full image-mode-row">
-      <div class="field-label image-mode-label">处理模式</div>
-      <el-radio-group v-model="mode" size="small" aria-label="处理模式">
-        <el-radio-button value="convert">转换</el-radio-button>
-        <el-radio-button value="compress">压缩</el-radio-button>
-      </el-radio-group>
-    </div>
-
-    <div class="panel-grid-full image-mode-hint">
-      {{
-        mode === "convert" ? "可修改格式、尺寸和裁剪区域" : "保持源格式和像素尺寸，只调整编码参数"
-      }}
+    <div class="panel-grid-full image-mode-switch" role="group" aria-label="处理模式">
+      <button
+        v-for="option in MODE_OPTIONS"
+        :key="option.value"
+        type="button"
+        class="image-mode-card"
+        :class="{ 'is-active': mode === option.value }"
+        :aria-pressed="mode === option.value"
+        :data-mode="option.value"
+        @click="mode = option.value"
+      >
+        <el-icon class="image-mode-card-icon"><component :is="option.icon" /></el-icon>
+        <span class="image-mode-card-body">
+          <span class="image-mode-card-title">{{ option.label }}</span>
+          <span class="image-mode-card-desc">{{ option.description }}</span>
+        </span>
+        <el-icon v-if="mode === option.value" class="image-mode-card-check"><Check /></el-icon>
+      </button>
     </div>
 
     <div class="panel-grid-full image-input-row">
@@ -23,11 +29,17 @@
       />
     </div>
 
-    <div v-if="previewSrc" class="panel-grid-full image-preview-row">
+    <div v-if="imageInfo" class="panel-grid-full image-preview-row">
       <div class="image-preview-box">
-        <img :src="previewSrc" alt="源图片预览" class="image-preview-img" />
+        <img
+          v-if="sourcePreview"
+          :src="sourcePreview"
+          alt="源图片预览"
+          class="image-preview-img"
+        />
+        <span v-else class="image-preview-empty">{{ sourcePreviewError || "预览不可用" }}</span>
       </div>
-      <div v-if="imageInfo" class="image-info-box">
+      <div class="image-info-box">
         <div class="image-info-item">
           <span class="image-info-label">尺寸</span>
           <span class="image-info-value">{{ imageInfo.width }} x {{ imageInfo.height }}</span>
@@ -193,8 +205,16 @@
     </div>
 
     <div v-if="imageResult" class="panel-grid-full image-result-card">
-      <div v-if="resultPreviewSrc" class="image-result-preview-box">
-        <img :src="resultPreviewSrc" alt="输出图片预览" class="image-result-preview-img" />
+      <div class="image-result-preview-box">
+        <img
+          v-if="resultPreview"
+          :src="resultPreview"
+          alt="输出图片预览"
+          class="image-result-preview-img"
+        />
+        <span v-else class="image-preview-empty">
+          {{ resultPreviewError || "正在生成输出预览…" }}
+        </span>
       </div>
       <div class="image-info-item">
         <span class="image-info-label">输出路径</span>
@@ -233,6 +253,7 @@
         <span class="image-info-value">{{ formatSize(imageResult.size) }}</span>
       </div>
       <div class="image-result-actions">
+        <el-button size="small" :loading="copying" @click="copyResultImage">复制图片</el-button>
         <el-button size="small" @click="revealOutput(imageResult.outputPath)">
           在文件夹中显示
         </el-button>
@@ -242,10 +263,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, type Component } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { Check, Fold, Switch } from "@element-plus/icons-vue";
 import { open } from "@tauri-apps/plugin-dialog";
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { invokeToolByChannel } from "../bridge/tauri";
 
 type ImageMode = "convert" | "compress";
@@ -255,6 +276,8 @@ interface ImageInfo {
   height: number;
   size: number;
   format: string;
+  previewDataUrl?: string | null;
+  previewError?: string | null;
 }
 
 interface ConvertResult {
@@ -270,10 +293,32 @@ interface CompressResult extends ConvertResult {
   compressionRatio: number;
 }
 
+interface ModeOption {
+  value: ImageMode;
+  label: string;
+  description: string;
+  icon: Component;
+}
+
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "avif", "bmp", "gif", "tiff", "tif"];
 const COMPRESSIBLE_FORMATS = ["png", "jpeg", "webp", "avif"];
 const MAX_COMPRESS_INPUT_BYTES = 100 * 1024 * 1024;
 const MAX_COMPRESS_PIXELS = 50_000_000;
+
+const MODE_OPTIONS: ModeOption[] = [
+  {
+    value: "convert",
+    label: "转换",
+    description: "改格式、像素尺寸或裁剪区域",
+    icon: Switch,
+  },
+  {
+    value: "compress",
+    label: "压缩",
+    description: "保持格式与尺寸，只调整编码参数",
+    icon: Fold,
+  },
+];
 
 const mode = ref<ImageMode>("convert");
 const imageInputPath = ref("");
@@ -289,8 +334,11 @@ const imageQuality = ref(80);
 const imageCompressionLevel = ref(6);
 const keepAspectRatio = ref(true);
 const processing = ref(false);
-const previewSrc = ref("");
-const resultPreviewSrc = ref("");
+const copying = ref(false);
+const sourcePreview = ref("");
+const sourcePreviewError = ref("");
+const resultPreview = ref("");
+const resultPreviewError = ref("");
 const imageInfo = ref<ImageInfo | null>(null);
 const convertResult = ref<ConvertResult | null>(null);
 const compressResult = ref<CompressResult | null>(null);
@@ -419,12 +467,15 @@ async function loadImageInfo(path: string) {
   try {
     const data = (await invokeToolByChannel("tool:image:info", { inputPath: path })) as ImageInfo;
     imageInfo.value = data;
+    sourcePreview.value = data.previewDataUrl ?? "";
+    sourcePreviewError.value = data.previewError ?? "";
     imageWidth.value = 0;
     imageHeight.value = 0;
     updateOutputPath();
   } catch (error) {
     imageInfo.value = null;
-    previewSrc.value = "";
+    sourcePreview.value = "";
+    sourcePreviewError.value = "";
     throw error;
   }
 }
@@ -432,19 +483,20 @@ async function loadImageInfo(path: string) {
 function clearResults() {
   convertResult.value = null;
   compressResult.value = null;
-  resultPreviewSrc.value = "";
+  resultPreview.value = "";
+  resultPreviewError.value = "";
 }
 
 async function onInputPathChange() {
   const path = imageInputPath.value.trim();
   clearResults();
+  sourcePreview.value = "";
+  sourcePreviewError.value = "";
   if (!path) {
-    previewSrc.value = "";
     imageInfo.value = null;
     imageOutputPath.value = "";
     return;
   }
-  previewSrc.value = convertFileSrc(path);
   updateOutputPath();
   try {
     await loadImageInfo(path);
@@ -500,7 +552,6 @@ async function pickInputFile() {
     const path = typeof selected === "string" ? selected : selected.path;
     if (!path) return;
     imageInputPath.value = path;
-    previewSrc.value = convertFileSrc(path);
     clearResults();
     updateOutputPath();
     await loadImageInfo(path);
@@ -558,8 +609,23 @@ function buildCompressPayload(overwrite: boolean): Record<string, unknown> {
   return payload;
 }
 
-function setResultPreview(path: string) {
-  resultPreviewSrc.value = `${convertFileSrc(path)}?v=${Date.now()}`;
+/**
+ * 结果预览取自刚写入磁盘的输出文件本身，而不是内存中的解码图：
+ * 有损压缩后用户要判断的正是实际落盘效果，用原始图生成预览会掩盖压缩痕迹。
+ */
+async function refreshResultPreview(path: string) {
+  resultPreview.value = "";
+  resultPreviewError.value = "";
+  try {
+    const info = (await invokeToolByChannel("tool:image:info", {
+      inputPath: path,
+    })) as ImageInfo;
+    resultPreview.value = info.previewDataUrl ?? "";
+    resultPreviewError.value = info.previewError ?? "";
+  } catch (error) {
+    // 输出文件已成功写入，预览失败只降级展示，不回滚处理结果。
+    resultPreviewError.value = `输出预览生成失败：${(error as Error).message}`;
+  }
 }
 
 async function runConversion(overwrite: boolean) {
@@ -568,7 +634,7 @@ async function runConversion(overwrite: boolean) {
     buildConvertPayload(overwrite),
   )) as ConvertResult;
   convertResult.value = data;
-  setResultPreview(data.outputPath);
+  await refreshResultPreview(data.outputPath);
   ElMessage.success("转换完成");
 }
 
@@ -578,7 +644,7 @@ async function runCompression(overwrite: boolean) {
     buildCompressPayload(overwrite),
   )) as CompressResult;
   compressResult.value = data;
-  setResultPreview(data.outputPath);
+  await refreshResultPreview(data.outputPath);
   ElMessage.success("压缩完成");
 }
 
@@ -635,6 +701,20 @@ async function processImage() {
   }
 }
 
+async function copyResultImage() {
+  const result = imageResult.value;
+  if (!result || copying.value) return;
+  copying.value = true;
+  try {
+    await invokeToolByChannel("tool:image:copy", { path: result.outputPath });
+    ElMessage.success("图片已复制到剪贴板");
+  } catch (error) {
+    ElMessage.error((error as Error).message);
+  } finally {
+    copying.value = false;
+  }
+}
+
 async function revealOutput(path: string) {
   try {
     await invokeToolByChannel("tool:system:reveal-in-folder", { path });
@@ -657,7 +737,8 @@ function resetForm() {
   imageQuality.value = 80;
   imageCompressionLevel.value = 6;
   keepAspectRatio.value = true;
-  previewSrc.value = "";
+  sourcePreview.value = "";
+  sourcePreviewError.value = "";
   imageInfo.value = null;
   clearResults();
 }
@@ -678,15 +759,13 @@ function resetForm() {
 }
 
 .field-help,
-.format-hint,
-.image-mode-hint {
+.format-hint {
   margin-top: 6px;
   font-size: 12px;
   line-height: 1.5;
   color: var(--el-text-color-secondary);
 }
 
-.image-mode-row,
 .image-input-row,
 .image-output-row {
   display: flex;
@@ -694,13 +773,84 @@ function resetForm() {
   gap: 8px;
 }
 
-.image-mode-label {
-  margin: 0;
-  white-space: nowrap;
+/* 处理模式是这张表单的首要选择，用整行卡片表达当前模式，
+   而不是把模式藏在和普通字段同权重的小号 radio 里。 */
+.image-mode-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
-.image-mode-hint {
-  margin-top: -4px;
+.image-mode-card {
+  display: flex;
+  flex: 0 1 320px;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-md);
+  color: var(--lc-text);
+  font: inherit;
+  text-align: left;
+  background: var(--lc-surface-1);
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.image-mode-card:hover:not(.is-active) {
+  border-color: var(--lc-border-hover);
+  background: var(--lc-surface-2);
+}
+
+.image-mode-card:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+
+.image-mode-card.is-active {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  box-shadow: inset 0 0 0 1px var(--el-color-primary);
+}
+
+.image-mode-card-icon {
+  flex: none;
+  font-size: 20px;
+  color: var(--el-text-color-secondary);
+}
+
+.image-mode-card.is-active .image-mode-card-icon {
+  color: var(--el-color-primary);
+}
+
+.image-mode-card-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.image-mode-card-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.image-mode-card-desc {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--el-text-color-secondary);
+}
+
+.image-mode-card-check {
+  flex: none;
+  font-size: 16px;
+  color: var(--el-color-primary);
 }
 
 .image-input-row :deep(.el-input),
@@ -776,6 +926,15 @@ function resetForm() {
   border-radius: 4px;
 }
 
+.image-preview-empty {
+  padding: 0 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
 .image-info-box {
   display: flex;
   flex-direction: column;
@@ -836,17 +995,15 @@ function resetForm() {
 }
 
 @media (max-width: 720px) {
-  .image-mode-row,
   .image-input-row,
   .image-output-row {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .image-mode-row {
-    align-items: flex-start;
+  .image-mode-card {
+    flex: 1 1 100%;
   }
-
   .image-preview-row {
     flex-direction: column;
   }
