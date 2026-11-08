@@ -1,0 +1,6 @@
+# mise 项目工具配置：https://mise.jdx.dev
+# 本文件声明项目开发所需的工具版本；个人覆盖请放在 mise.local.toml（不提交）。
+min_version = "2026.11.0"
+
+[tools]
+node = "24"

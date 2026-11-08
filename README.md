@@ -193,6 +193,8 @@ scripts/                   构建与发布脚本
 
 环境要求：Node.js >= 22.12、pnpm >= 10.18.1、Rust 工具链（`cargo`、`rustc`）、MSVC + Windows SDK、Perl（建议 Strawberry Perl，用于 OpenSSL vendored 构建）。
 
+推荐使用 [mise](https://mise.jdx.dev) 管理 Node 版本：`mise install` 会按 [mise.toml](mise.toml) 安装并启用项目声明的 Node；pnpm 版本仍由 `package.json` 的 `packageManager` 字段与 `engines` 约束。
+
 ```bash
 pnpm install
 pnpm dev

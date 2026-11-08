@@ -32,6 +32,9 @@ apps/desktop/src-tauri/WebView2
 # Local build cache config
 apps/desktop/src-tauri/.cargo/
 
+# mise 本地个人配置（不提交）
+mise.local.toml
+
 # Local preview/screenshot artifacts
 previews/
 /*.png
