@@ -1,92 +1,5 @@
 <template>
   <section class="test-email-assistant-panel">
-    <section class="assistant-section template-bar" aria-labelledby="template-bar-title">
-      <div class="template-bar-row">
-        <h3 id="template-bar-title" class="template-bar-title">当前模板</h3>
-        <el-select
-          :model-value="activeEmailTemplateId"
-          class="email-template-select"
-          :disabled="templatePersistencePending"
-          aria-label="选择邮件模板"
-          @change="selectEmailTemplate"
-        >
-          <el-option :value="BUILTIN_TEST_EMAIL_TEMPLATE_ID" :label="builtinEmailTemplate.name" />
-          <el-option
-            v-for="template in customEmailTemplates"
-            :key="template.id"
-            :value="template.id"
-            :label="template.name"
-            :title="template.name"
-          />
-        </el-select>
-        <el-tag
-          size="small"
-          effect="plain"
-          :type="isEmailTemplateDirty ? 'warning' : 'info'"
-          class="template-dirty-status"
-        >
-          {{ isEmailTemplateDirty ? "未保存" : "已保存" }}
-        </el-tag>
-        <div class="template-library-actions">
-          <el-button
-            class="template-primary-action"
-            type="primary"
-            :icon="Check"
-            :disabled="!canSaveEmailTemplateChanges"
-            @click="saveEmailTemplateChanges"
-          >
-            保存修改
-          </el-button>
-          <el-button
-            class="template-primary-action"
-            :icon="Plus"
-            :disabled="templatePersistencePending || !emailTemplate.trim()"
-            @click="saveEmailTemplateAs"
-          >
-            另存为
-          </el-button>
-          <el-tooltip content="重命名当前模板" placement="top">
-            <el-button
-              :icon="EditPen"
-              circle
-              aria-label="重命名当前模板"
-              :disabled="templatePersistencePending || !activeCustomEmailTemplate"
-              @click="renameEmailTemplate"
-            />
-          </el-tooltip>
-          <el-tooltip content="删除当前模板" placement="top">
-            <el-button
-              :icon="Delete"
-              circle
-              aria-label="删除当前模板"
-              :disabled="templatePersistencePending || !activeCustomEmailTemplate"
-              @click="deleteEmailTemplate"
-            />
-          </el-tooltip>
-        </div>
-      </div>
-      <el-form label-position="top" class="preset-form">
-        <el-form-item label="系统名" required>
-          <el-input
-            v-model="systemName"
-            aria-label="系统名"
-            placeholder="用于邮件标题和报告文件名"
-            :disabled="templatePersistencePending"
-            clearable
-          />
-        </el-form-item>
-        <el-form-item label="称呼">
-          <el-input
-            v-model="salutation"
-            aria-label="称呼"
-            placeholder="收件人称呼，如：张工"
-            :disabled="templatePersistencePending"
-            clearable
-          />
-        </el-form-item>
-      </el-form>
-    </section>
-
     <p v-if="errorMessage" class="assistant-error" role="alert">{{ errorMessage }}</p>
 
     <section class="assistant-section email-section" aria-labelledby="email-section-title">
@@ -96,23 +9,82 @@
           <h3 id="email-section-title">邮件</h3>
         </div>
         <div class="section-meta">
-          <span>{{ fillablePlaceholders.length }} 个字段</span>
+          <span>{{ paramsFieldCount }} 个字段</span>
           <el-button text :icon="Delete" :disabled="!hasValues" @click="clearValues">
             清空填写
           </el-button>
         </div>
       </div>
 
-      <div class="assistant-workspace">
-        <div class="compose-column">
-          <div class="fields-heading">
-            <span>正文模板</span>
-            <span class="fields-count">{{ emailPlaceholders.length }} 个占位符</span>
+      <div class="email-workspace">
+        <div class="template-column">
+          <div class="column-heading">
+            <span>邮件模板</span>
+            <span class="template-status" :class="{ 'is-dirty': isEmailTemplateDirty }">
+              <i class="status-dot" aria-hidden="true" />
+              {{ isEmailTemplateDirty ? "未保存" : "已保存" }}
+            </span>
+          </div>
+          <div class="template-toolbar">
+            <el-select
+              :model-value="activeEmailTemplateId"
+              class="email-template-select"
+              :disabled="templatePersistencePending"
+              aria-label="选择邮件模板"
+              @change="selectEmailTemplate"
+            >
+              <el-option
+                :value="BUILTIN_TEST_EMAIL_TEMPLATE_ID"
+                :label="builtinEmailTemplate.name"
+              />
+              <el-option
+                v-for="template in customEmailTemplates"
+                :key="template.id"
+                :value="template.id"
+                :label="template.name"
+                :title="template.name"
+              />
+            </el-select>
+            <el-button
+              :icon="Plus"
+              :disabled="templatePersistencePending || !emailTemplate.trim()"
+              @click="saveEmailTemplateAs"
+            >
+              另存为
+            </el-button>
+            <el-dropdown
+              trigger="click"
+              :disabled="templatePersistencePending || !activeCustomEmailTemplate"
+            >
+              <el-button
+                :icon="MoreFilled"
+                aria-label="更多模板操作"
+                :disabled="templatePersistencePending || !activeCustomEmailTemplate"
+              />
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item aria-label="重命名当前模板" @click="renameEmailTemplate">
+                    重命名
+                  </el-dropdown-item>
+                  <el-dropdown-item aria-label="删除当前模板" @click="deleteEmailTemplate">
+                    删除
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <el-button
+              type="primary"
+              :icon="Check"
+              :disabled="!canSaveEmailTemplateChanges"
+              @click="saveEmailTemplateChanges"
+            >
+              保存修改
+            </el-button>
           </div>
           <el-input
             v-model="emailTemplate"
             type="textarea"
-            :rows="8"
+            :rows="9"
             :disabled="templatePersistencePending"
             resize="vertical"
             class="email-template-input"
@@ -121,12 +93,30 @@
           <div class="template-note">
             使用 &#123;&#123;占位符&#125;&#125; 语法，字段会随模板内容自动更新。
           </div>
+        </div>
 
-          <div class="fields-heading">
-            <span>填写字段</span>
-            <span class="fields-count">{{ fillablePlaceholders.length }} 项</span>
+        <div class="params-column">
+          <div class="column-heading">
+            <span>参数</span>
+            <span class="fields-count">{{ paramsFieldCount }} 项</span>
           </div>
-          <el-form v-if="fillablePlaceholders.length > 0" label-position="top" class="fields-form">
+          <el-form label-position="top" class="fields-form">
+            <el-form-item label="系统名">
+              <el-input
+                v-model="systemName"
+                aria-label="系统名"
+                :disabled="templatePersistencePending"
+                clearable
+              />
+            </el-form-item>
+            <el-form-item label="称呼">
+              <el-input
+                v-model="salutation"
+                aria-label="称呼"
+                :disabled="templatePersistencePending"
+                clearable
+              />
+            </el-form-item>
             <el-form-item v-for="name in fillablePlaceholders" :key="name" :label="name" required>
               <el-input
                 v-model="values[name]"
@@ -139,34 +129,42 @@
               />
             </el-form-item>
           </el-form>
-          <el-empty v-else :image-size="48" description="当前模板没有需要填写的字段" />
         </div>
 
         <div class="preview-column">
+          <div class="column-heading">
+            <span>预览</span>
+          </div>
           <div class="email-title-row">
             <span class="email-title-label">邮件标题</span>
             <span class="email-title-text" :title="emailTitle">{{ emailTitle }}</span>
           </div>
-          <pre class="email-preview" aria-label="邮件正文预览">{{ emailPreview }}</pre>
+          <div class="preview-wrap">
+            <pre class="email-preview" aria-label="邮件正文预览">{{ emailPreview }}</pre>
+            <div class="preview-float">
+              <el-button
+                :icon="DocumentCopy"
+                :disabled="!canCopyEmailTitle"
+                @click="copyEmailTitle"
+              >
+                复制标题
+              </el-button>
+              <el-button
+                type="primary"
+                :icon="CopyDocument"
+                :disabled="missingEmailPlaceholders.length > 0 || !emailTemplate"
+                @click="copyEmail"
+              >
+                复制正文
+              </el-button>
+            </div>
+          </div>
           <div v-if="missingEmailPlaceholders.length > 0" class="validation-message" role="alert">
             复制前请填写：{{ missingEmailPlaceholders.join("、") }}
           </div>
           <div v-else class="preview-ready">
             <el-icon><CircleCheck /></el-icon>
             邮件字段已填写完整，可复制正文
-          </div>
-          <div class="preview-actions">
-            <el-button :icon="DocumentCopy" :disabled="!canCopyEmailTitle" @click="copyEmailTitle">
-              复制标题
-            </el-button>
-            <el-button
-              type="primary"
-              :icon="CopyDocument"
-              :disabled="missingEmailPlaceholders.length > 0 || !emailTemplate"
-              @click="copyEmail"
-            >
-              复制正文
-            </el-button>
           </div>
         </div>
       </div>
@@ -200,7 +198,7 @@
         </el-tag>
       </div>
       <p v-if="wordPlaceholders.length > 0" class="field-help">
-        系统名、称呼由上方的模板栏提供，不在下方重复填写。
+        系统名、称呼在上方「参数」中填写，这里不重复列出。
       </p>
       <p v-else class="field-help">选择模板后会自动读取正文、页眉、页脚等 Word XML 中的字段。</p>
 
@@ -209,10 +207,10 @@
           <div class="generate-hint">
             <p>生成文件会放在 Word 模板所在目录，原模板不会被修改。</p>
             <div v-if="missingSystemName" class="validation-message" role="alert">
-              生成前请在上方模板栏填写系统名
+              生成前请在上方参数中填写系统名
             </div>
             <div v-else-if="missingWordSalutation" class="validation-message" role="alert">
-              生成前请在上方模板栏填写称呼
+              生成前请在上方参数中填写称呼
             </div>
             <div
               v-else-if="missingWordPlaceholders.length > 0"
@@ -257,8 +255,8 @@ import {
   Delete,
   DocumentAdd,
   DocumentCopy,
-  EditPen,
   FolderOpened,
+  MoreFilled,
   Plus,
   Refresh,
 } from "@element-plus/icons-vue";
@@ -335,6 +333,7 @@ const emailPlaceholders = computed(() => extractPlaceholders(emailTemplate.value
 const fillablePlaceholders = computed(() =>
   getFillablePlaceholders(wordPlaceholders.value, emailPlaceholders.value),
 );
+const paramsFieldCount = computed(() => fillablePlaceholders.value.length + 2);
 const missingEmailPlaceholders = computed(() =>
   getMissingPlaceholders(emailPlaceholders.value, values),
 );
@@ -837,7 +836,7 @@ async function copyEmail() {
 
 async function copyEmailTitle() {
   if (missingSystemName.value) {
-    errorMessage.value = "复制标题失败：请先在上方模板栏填写系统名";
+    errorMessage.value = "复制标题失败：请先在上方参数中填写系统名";
     return;
   }
   try {
@@ -851,11 +850,11 @@ async function copyEmailTitle() {
 
 async function generateDocument() {
   if (missingSystemName.value) {
-    errorMessage.value = "生成测试报告失败：请先在上方模板栏填写系统名";
+    errorMessage.value = "生成测试报告失败：请先在上方参数中填写系统名";
     return;
   }
   if (missingWordSalutation.value) {
-    errorMessage.value = "生成测试报告失败：请先在上方模板栏填写称呼";
+    errorMessage.value = "生成测试报告失败：请先在上方参数中填写称呼";
     return;
   }
   if (missingWordPlaceholders.value.length > 0) {
@@ -898,7 +897,6 @@ async function revealOutput() {
   color: var(--lc-text);
 }
 
-.template-bar-row,
 .placeholder-summary,
 .output-result,
 .output-copy,
@@ -922,25 +920,61 @@ async function revealOutput() {
   border-top: 1px solid var(--lc-border);
 }
 
-.template-bar {
-  padding-top: 2px;
-  border-top: 0;
-}
-
-.template-bar-row {
-  flex-wrap: wrap;
+.column-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 10px;
+  margin-bottom: 10px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-weight: 600;
 }
 
-.template-bar-title {
-  flex: 0 0 auto;
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.4;
+.column-heading .fields-count {
+  font-weight: 400;
+}
+
+.template-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.template-status .status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--el-color-success);
+  box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.16);
+}
+
+.template-status.is-dirty {
+  color: var(--el-color-warning);
+}
+
+.template-status.is-dirty .status-dot {
+  background: var(--el-color-warning);
+  box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.16);
+}
+
+.template-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.template-toolbar > .el-button + .el-button {
+  margin-left: 0;
 }
 
 .email-template-select {
-  flex: 1 1 200px;
+  flex: 1 1 120px;
   min-width: 0;
 }
 
@@ -956,37 +990,8 @@ async function revealOutput() {
   white-space: nowrap;
 }
 
-.template-dirty-status {
-  flex: 0 0 auto;
-  box-sizing: border-box;
-  width: 58px;
-  justify-content: center;
-}
-
-.template-library-actions {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 6px;
-}
-
-.template-library-actions > .el-button + .el-button {
-  margin-left: 0;
-}
-
-.preset-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 4px 14px;
-  margin-top: 12px;
-}
-
-.preset-form :deep(.el-form-item) {
-  margin-bottom: 8px;
-}
-
-.preset-form :deep(.el-form-item__label) {
-  margin-bottom: 4px;
-  line-height: 1.3;
+.email-template-input {
+  flex: 1 1 auto;
 }
 
 .section-heading {
@@ -1031,12 +1036,6 @@ async function revealOutput() {
   margin-top: 11px;
 }
 
-.summary-label,
-.fields-heading {
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-}
-
 .summary-label {
   margin-right: 4px;
 }
@@ -1049,39 +1048,30 @@ async function revealOutput() {
   line-height: 1.5;
 }
 
-.assistant-workspace {
+.email-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr);
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr) minmax(0, 1fr);
   min-width: 0;
 }
 
-.compose-column,
-.preview-column {
-  min-width: 0;
-}
-
+.template-column,
+.params-column,
 .preview-column {
   display: flex;
   flex-direction: column;
-  padding-left: 20px;
+  min-width: 0;
+}
+
+.params-column,
+.preview-column {
+  margin-left: 18px;
+  padding-left: 18px;
   border-left: 1px solid var(--lc-border);
 }
 
 .email-template-input :deep(textarea) {
-  min-height: 150px;
+  min-height: 200px;
   line-height: 1.6;
-}
-
-.fields-heading {
-  display: flex;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 18px 0 10px;
-  font-weight: 600;
-}
-
-.compose-column > .fields-heading:first-child {
-  margin-top: 0;
 }
 
 .fields-form :deep(.el-form-item) {
@@ -1159,16 +1149,45 @@ async function revealOutput() {
   font-size: 12px;
 }
 
-.preview-actions {
+.preview-wrap {
+  position: relative;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 14px;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
 }
 
-.preview-actions > .el-button + .el-button {
+.preview-wrap > .email-preview {
+  padding-bottom: 48px;
+}
+
+.preview-float {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--lc-radius-sm);
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: var(--lc-shadow-sm);
+  opacity: 0.7;
+  transition: opacity var(--lc-duration) var(--lc-ease);
+}
+
+.preview-wrap:hover .preview-float,
+.preview-float:focus-within {
+  opacity: 1;
+}
+
+.preview-float > .el-button + .el-button {
   margin-left: 0;
+}
+
+.preview-float :deep(.el-button) {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
 }
 
 .word-generation {
@@ -1242,43 +1261,62 @@ async function revealOutput() {
   overflow-wrap: anywhere;
 }
 
+@media (max-width: 1180px) {
+  .email-workspace {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .preview-column {
+    grid-column: 1 / -1;
+    margin-top: 16px;
+    margin-left: 0;
+    padding-top: 16px;
+    padding-left: 0;
+    border-top: 1px solid var(--lc-border);
+    border-left: 0;
+  }
+}
+
 @media (max-width: 760px) {
-  .template-bar-row,
   .generate-row,
   .output-result {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .template-dirty-status,
-  .template-library-actions,
   .generate-row > .el-button,
   .output-result > .el-button {
     width: 100%;
   }
 
-  .template-primary-action {
-    flex: 1 1 120px;
-  }
-
-  .preset-form {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .assistant-workspace {
+  .email-workspace {
     display: block;
   }
 
-  .preview-column {
+  .params-column {
     margin-top: 16px;
+    margin-left: 0;
     padding-top: 16px;
     padding-left: 0;
     border-top: 1px solid var(--lc-border);
     border-left: 0;
   }
 
-  .preview-actions {
-    justify-content: flex-start;
+  .template-toolbar .email-template-select {
+    flex: 1 1 100%;
+  }
+
+  .preview-column {
+    margin-top: 16px;
+    margin-left: 0;
+    padding-top: 16px;
+    padding-left: 0;
+    border-top: 1px solid var(--lc-border);
+    border-left: 0;
+  }
+
+  .preview-float {
+    opacity: 1;
   }
 }
 </style>

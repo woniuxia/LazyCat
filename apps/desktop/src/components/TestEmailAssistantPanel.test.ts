@@ -99,6 +99,9 @@ function registerElementStubs(
     "el-form-item",
     "el-empty",
     "el-icon",
+    "el-dropdown",
+    "el-dropdown-menu",
+    "el-dropdown-item",
   ]) {
     app.component(name, generic);
   }
@@ -148,10 +151,6 @@ function hasAncestor(node: HostNode | null, predicate: (ancestor: HostNode) => b
 
 function findButton(root: HostNode, text: string): HostNode | null {
   return findNode(root, (node) => node.type === "button" && nodeText(node).trim() === text);
-}
-
-function findButtonByAriaLabel(root: HostNode, label: string): HostNode | null {
-  return findNode(root, (node) => node.type === "button" && node.props["aria-label"] === label);
 }
 
 function findNodeByAriaLabel(root: HostNode, label: string): HostNode | null {
@@ -285,13 +284,14 @@ const source = readFileSync(
 );
 
 describe("TestEmailAssistantPanel source structure", () => {
-  it("starts with the template bar instead of a duplicate assistant header", () => {
+  it("starts with the three-column email workspace instead of a duplicate header", () => {
     expect(source).not.toContain('class="assistant-header"');
     expect(source).not.toContain('aria-labelledby="test-email-assistant-title"');
-    const barPosition = source.indexOf('class="assistant-section template-bar"');
+    expect(source).not.toContain("template-bar");
+    const workspacePosition = source.indexOf('class="email-workspace"');
     const emailPosition = source.indexOf('class="assistant-section email-section"');
-    expect(barPosition).toBeGreaterThan(-1);
-    expect(barPosition).toBeLessThan(emailPosition);
+    expect(emailPosition).toBeGreaterThan(-1);
+    expect(workspacePosition).toBeGreaterThan(emailPosition);
   });
 
   it("supports template inspection, merged fields, and the two output actions", () => {
@@ -308,13 +308,12 @@ describe("TestEmailAssistantPanel source structure", () => {
     expect(source).toContain("ElMessage.error(message)");
   });
 
-  it("shows assistant errors under the template bar so every action stays visible", () => {
+  it("shows assistant errors above the email workspace so every action stays visible", () => {
     const errorPosition = source.indexOf(
       '<p v-if="errorMessage" class="assistant-error" role="alert">',
     );
-    const barPosition = source.indexOf('class="assistant-section template-bar"');
     const emailPosition = source.indexOf('class="assistant-section email-section"');
-    expect(errorPosition).toBeGreaterThan(barPosition);
+    expect(errorPosition).toBeGreaterThan(-1);
     expect(errorPosition).toBeLessThan(emailPosition);
   });
 
@@ -383,15 +382,38 @@ describe("TestEmailAssistantPanel source structure", () => {
     expect(source).toContain(':title="outputPath"');
   });
 
-  it("keeps the compose column first with the preview beside it", () => {
-    const composePosition = source.indexOf('class="compose-column"');
+  it("keeps template, params, and preview in that column order", () => {
+    const templatePosition = source.indexOf('class="template-column"');
+    const paramsPosition = source.indexOf('class="params-column"');
     const previewPosition = source.indexOf('class="preview-column"');
-    expect(composePosition).toBeGreaterThan(-1);
-    expect(composePosition).toBeLessThan(previewPosition);
-    expect(source).toContain("grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr)");
+    expect(templatePosition).toBeGreaterThan(-1);
+    expect(templatePosition).toBeLessThan(paramsPosition);
+    expect(paramsPosition).toBeLessThan(previewPosition);
+    expect(source).toContain(
+      "grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr) minmax(0, 1fr)",
+    );
     expect(source).toContain("@media (max-width: 760px)");
     expect(source).toContain("overflow-wrap: anywhere");
     expect(source).toContain("text-overflow: ellipsis");
+  });
+
+  it("keeps template commands beside the selector and floats copy actions over the preview", () => {
+    const select = source.indexOf('aria-label="选择邮件模板"');
+    const saveAs = source.indexOf("另存为");
+    const menu = source.indexOf('aria-label="更多模板操作"');
+    const save = source.indexOf("保存修改");
+    const previewWrap = source.indexOf('class="preview-wrap"');
+    const copyTitle = source.indexOf("复制标题");
+    const copyBody = source.indexOf("复制正文");
+    expect(select).toBeGreaterThan(-1);
+    expect(select).toBeLessThan(saveAs);
+    expect(saveAs).toBeLessThan(menu);
+    expect(menu).toBeLessThan(save);
+    expect(source).toContain('class="template-toolbar"');
+    expect(previewWrap).toBeGreaterThan(-1);
+    expect(previewWrap).toBeLessThan(copyTitle);
+    expect(copyTitle).toBeLessThan(copyBody);
+    expect(source).toContain(".preview-float {");
   });
 
   it("derives the title from the template system name without a Word placeholder gate", () => {
@@ -399,7 +421,7 @@ describe("TestEmailAssistantPanel source structure", () => {
     expect(source).toContain(':disabled="!canCopyEmailTitle"');
     expect(source).toContain("const canCopyEmailTitle = computed(() => !missingSystemName.value)");
     expect(source).not.toContain("请先选择含「应用系统名称」字段的 Word 模板");
-    expect(source).toContain("请先在上方模板栏填写系统名");
+    expect(source).toContain("请先在上方参数中填写系统名");
     expect(source).toContain(':title="emailTitle"');
     expect(source).toContain(".email-title-text");
   });
@@ -509,7 +531,7 @@ describe("TestEmailAssistantPanel template presets", () => {
       findNodeByAriaLabel(root, "选择邮件模板")?.props.onChange as (value: string) => Promise<void>
     )("custom-one");
     await flushPanel();
-    await (findButtonByAriaLabel(root, "重命名当前模板")?.props.onClick as () => Promise<void>)();
+    await (findNodeByAriaLabel(root, "重命名当前模板")?.props.onClick as () => Promise<void>)();
     await flushPanel();
 
     const renameCall = bridgeHarness.invokeToolByChannel.mock.calls.find(
@@ -549,7 +571,7 @@ describe("TestEmailAssistantPanel template presets", () => {
     await flushPanel();
     expect(modelValue(findNodeByAriaLabel(root, "系统名"))).toBe("支付系统");
 
-    await (findButtonByAriaLabel(root, "删除当前模板")?.props.onClick as () => Promise<void>)();
+    await (findNodeByAriaLabel(root, "删除当前模板")?.props.onClick as () => Promise<void>)();
     await flushPanel();
 
     expect(modelValue(findNodeByAriaLabel(root, "选择邮件模板"))).toBe(
@@ -574,7 +596,7 @@ describe("TestEmailAssistantPanel field list", () => {
     expect(findNodes(root, (node) => node.props["aria-label"] === "称呼")).toHaveLength(1);
     expect(
       hasAncestor(findNodeByAriaLabel(root, "称呼"), (node) =>
-        String(node.props.class ?? "").includes("template-bar"),
+        String(node.props.class ?? "").includes("params-column"),
       ),
     ).toBe(true);
     expect(findNodes(root, (node) => node.props["aria-label"] === "功能需求内容")).toHaveLength(1);
@@ -662,7 +684,7 @@ describe("TestEmailAssistantPanel word report", () => {
     app.unmount();
   });
 
-  it("blocks generation until the template bar holds a system name", async () => {
+  it("blocks generation until the parameters hold a system name", async () => {
     const { app, root } = await mountPanel([], {
       restoredTemplate: {
         templatePath: "C:\\reports\\template.docx",
@@ -673,7 +695,7 @@ describe("TestEmailAssistantPanel word report", () => {
     expect(setInputValue(root, "功能需求内容", "1.REQ001 描述")).toBe(true);
     await flushPanel();
 
-    expect(nodeText(root)).toContain("生成前请在上方模板栏填写系统名");
+    expect(nodeText(root)).toContain("生成前请在上方参数中填写系统名");
     expect(findButton(root, "生成 Word 测试报告")?.props.disabled).toBe(true);
 
     expect(setInputValue(root, "系统名", "OA系统")).toBe(true);
@@ -683,7 +705,7 @@ describe("TestEmailAssistantPanel word report", () => {
     app.unmount();
   });
 
-  it("asks for the salutation in the template bar when the Word report needs it", async () => {
+  it("asks for the salutation in the parameters when the Word report needs it", async () => {
     const { app, root } = await mountPanel([], {
       restoredTemplate: {
         templatePath: "C:\\reports\\template.docx",
@@ -695,7 +717,7 @@ describe("TestEmailAssistantPanel word report", () => {
     expect(setInputValue(root, "功能需求内容", "1.REQ001 描述")).toBe(true);
     await flushPanel();
 
-    expect(nodeText(root)).toContain("生成前请在上方模板栏填写称呼");
+    expect(nodeText(root)).toContain("生成前请在上方参数中填写称呼");
 
     expect(setInputValue(root, "称呼", "张工")).toBe(true);
     await flushPanel();
@@ -972,13 +994,13 @@ describe("TestEmailAssistantPanel template library behavior", () => {
       findNodeByAriaLabel(root, "选择邮件模板")?.props.onChange as (value: string) => Promise<void>
     )("custom-one");
     await flushPanel();
-    await (findButtonByAriaLabel(root, "重命名当前模板")?.props.onClick as () => Promise<void>)();
+    await (findNodeByAriaLabel(root, "重命名当前模板")?.props.onClick as () => Promise<void>)();
     await flushPanel();
 
     expect(modelValue(findNodeByAriaLabel(root, "选择邮件模板"))).toBe("custom-one");
     expect(findNode(root, (node) => node.props.label === "已重命名")).not.toBeNull();
 
-    await (findButtonByAriaLabel(root, "删除当前模板")?.props.onClick as () => Promise<void>)();
+    await (findNodeByAriaLabel(root, "删除当前模板")?.props.onClick as () => Promise<void>)();
     await flushPanel();
 
     const deleteCall = bridgeHarness.invokeToolByChannel.mock.calls.find(
