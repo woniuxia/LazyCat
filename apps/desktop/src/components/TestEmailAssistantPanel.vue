@@ -1,10 +1,182 @@
 <template>
   <section class="test-email-assistant-panel">
-    <section class="assistant-section template-section" aria-labelledby="template-section-title">
+    <section class="assistant-section template-bar" aria-labelledby="template-bar-title">
+      <div class="template-bar-row">
+        <h3 id="template-bar-title" class="template-bar-title">当前模板</h3>
+        <el-select
+          :model-value="activeEmailTemplateId"
+          class="email-template-select"
+          :disabled="templatePersistencePending"
+          aria-label="选择邮件模板"
+          @change="selectEmailTemplate"
+        >
+          <el-option :value="BUILTIN_TEST_EMAIL_TEMPLATE_ID" :label="builtinEmailTemplate.name" />
+          <el-option
+            v-for="template in customEmailTemplates"
+            :key="template.id"
+            :value="template.id"
+            :label="template.name"
+            :title="template.name"
+          />
+        </el-select>
+        <el-tag
+          size="small"
+          effect="plain"
+          :type="isEmailTemplateDirty ? 'warning' : 'info'"
+          class="template-dirty-status"
+        >
+          {{ isEmailTemplateDirty ? "未保存" : "已保存" }}
+        </el-tag>
+        <div class="template-library-actions">
+          <el-button
+            class="template-primary-action"
+            type="primary"
+            :icon="Check"
+            :disabled="!canSaveEmailTemplateChanges"
+            @click="saveEmailTemplateChanges"
+          >
+            保存修改
+          </el-button>
+          <el-button
+            class="template-primary-action"
+            :icon="Plus"
+            :disabled="templatePersistencePending || !emailTemplate.trim()"
+            @click="saveEmailTemplateAs"
+          >
+            另存为
+          </el-button>
+          <el-tooltip content="重命名当前模板" placement="top">
+            <el-button
+              :icon="EditPen"
+              circle
+              aria-label="重命名当前模板"
+              :disabled="templatePersistencePending || !activeCustomEmailTemplate"
+              @click="renameEmailTemplate"
+            />
+          </el-tooltip>
+          <el-tooltip content="删除当前模板" placement="top">
+            <el-button
+              :icon="Delete"
+              circle
+              aria-label="删除当前模板"
+              :disabled="templatePersistencePending || !activeCustomEmailTemplate"
+              @click="deleteEmailTemplate"
+            />
+          </el-tooltip>
+        </div>
+      </div>
+      <el-form label-position="top" class="preset-form">
+        <el-form-item label="系统名" required>
+          <el-input
+            v-model="systemName"
+            aria-label="系统名"
+            placeholder="用于邮件标题和报告文件名"
+            :disabled="templatePersistencePending"
+            clearable
+          />
+        </el-form-item>
+        <el-form-item label="称呼">
+          <el-input
+            v-model="salutation"
+            aria-label="称呼"
+            placeholder="收件人称呼，如：张工"
+            :disabled="templatePersistencePending"
+            clearable
+          />
+        </el-form-item>
+      </el-form>
+    </section>
+
+    <p v-if="errorMessage" class="assistant-error" role="alert">{{ errorMessage }}</p>
+
+    <section class="assistant-section email-section" aria-labelledby="email-section-title">
       <div class="section-heading">
         <div>
           <span class="section-index">01</span>
-          <h3 id="template-section-title">Word 模板</h3>
+          <h3 id="email-section-title">邮件</h3>
+        </div>
+        <div class="section-meta">
+          <span>{{ fillablePlaceholders.length }} 个字段</span>
+          <el-button text :icon="Delete" :disabled="!hasValues" @click="clearValues">
+            清空填写
+          </el-button>
+        </div>
+      </div>
+
+      <div class="assistant-workspace">
+        <div class="compose-column">
+          <div class="fields-heading">
+            <span>正文模板</span>
+            <span class="fields-count">{{ emailPlaceholders.length }} 个占位符</span>
+          </div>
+          <el-input
+            v-model="emailTemplate"
+            type="textarea"
+            :rows="8"
+            :disabled="templatePersistencePending"
+            resize="vertical"
+            class="email-template-input"
+            aria-label="邮件正文"
+          />
+          <div class="template-note">
+            使用 &#123;&#123;占位符&#125;&#125; 语法，字段会随模板内容自动更新。
+          </div>
+
+          <div class="fields-heading">
+            <span>填写字段</span>
+            <span class="fields-count">{{ fillablePlaceholders.length }} 项</span>
+          </div>
+          <el-form v-if="fillablePlaceholders.length > 0" label-position="top" class="fields-form">
+            <el-form-item v-for="name in fillablePlaceholders" :key="name" :label="name" required>
+              <el-input
+                v-model="values[name]"
+                :type="isMultilineFieldName(name) ? 'textarea' : 'text'"
+                :autosize="isMultilineFieldName(name) ? { minRows: 3, maxRows: 10 } : false"
+                resize="vertical"
+                :placeholder="`请输入${name}`"
+                :aria-label="name"
+                clearable
+              />
+            </el-form-item>
+          </el-form>
+          <el-empty v-else :image-size="48" description="当前模板没有需要填写的字段" />
+        </div>
+
+        <div class="preview-column">
+          <div class="email-title-row">
+            <span class="email-title-label">邮件标题</span>
+            <span class="email-title-text" :title="emailTitle">{{ emailTitle }}</span>
+          </div>
+          <pre class="email-preview" aria-label="邮件正文预览">{{ emailPreview }}</pre>
+          <div v-if="missingEmailPlaceholders.length > 0" class="validation-message" role="alert">
+            复制前请填写：{{ missingEmailPlaceholders.join("、") }}
+          </div>
+          <div v-else class="preview-ready">
+            <el-icon><CircleCheck /></el-icon>
+            邮件字段已填写完整，可复制正文
+          </div>
+          <div class="preview-actions">
+            <el-button :icon="DocumentCopy" :disabled="!canCopyEmailTitle" @click="copyEmailTitle">
+              复制标题
+            </el-button>
+            <el-button
+              type="primary"
+              :icon="CopyDocument"
+              :disabled="missingEmailPlaceholders.length > 0 || !emailTemplate"
+              @click="copyEmail"
+            >
+              复制正文
+            </el-button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="assistant-section word-section" aria-labelledby="word-section-title">
+      <div class="section-heading">
+        <div>
+          <span class="section-index">02</span>
+          <h3 id="word-section-title">Word 测试报告</h3>
         </div>
         <span v-if="templatePath" class="section-status">已检查</span>
       </div>
@@ -27,35 +199,26 @@
           {{ name }}
         </el-tag>
       </div>
+      <p v-if="wordPlaceholders.length > 0" class="field-help">
+        系统名、称呼由上方的模板栏提供，不在下方重复填写。
+      </p>
       <p v-else class="field-help">选择模板后会自动读取正文、页眉、页脚等 Word XML 中的字段。</p>
-
-      <template v-if="wordPlaceholders.length > 0">
-        <div class="fields-heading">
-          <span>Word 填写字段</span>
-          <span class="fields-count">{{ wordPlaceholders.length }} 项</span>
-        </div>
-        <div class="fields-list">
-          <el-form label-position="top" class="fields-form">
-            <el-form-item v-for="name in wordPlaceholders" :key="name" :label="name" required>
-              <el-input
-                v-model="values[name]"
-                :type="isMultilineFieldName(name) ? 'textarea' : 'text'"
-                :autosize="isMultilineFieldName(name) ? { minRows: 3, maxRows: 10 } : false"
-                resize="vertical"
-                :placeholder="`请输入${name}`"
-                :aria-label="name"
-                clearable
-              />
-            </el-form-item>
-          </el-form>
-        </div>
-      </template>
 
       <div class="word-generation">
         <div class="generate-row">
           <div class="generate-hint">
             <p>生成文件会放在 Word 模板所在目录，原模板不会被修改。</p>
-            <div v-if="missingWordPlaceholders.length > 0" class="validation-message" role="alert">
+            <div v-if="missingSystemName" class="validation-message" role="alert">
+              生成前请在上方模板栏填写系统名
+            </div>
+            <div v-else-if="missingWordSalutation" class="validation-message" role="alert">
+              生成前请在上方模板栏填写称呼
+            </div>
+            <div
+              v-else-if="missingWordPlaceholders.length > 0"
+              class="validation-message"
+              role="alert"
+            >
               生成前请填写：{{ missingWordPlaceholders.join("、") }}
             </div>
           </div>
@@ -63,15 +226,12 @@
             type="primary"
             :icon="DocumentAdd"
             :loading="generating"
-            :disabled="
-              !templatePath || wordPlaceholders.length === 0 || missingWordPlaceholders.length > 0
-            "
+            :disabled="!canGenerateDocument"
             @click="generateDocument"
           >
             生成 Word 测试报告
           </el-button>
         </div>
-        <p v-if="errorMessage" class="assistant-error" role="alert">{{ errorMessage }}</p>
         <div v-if="outputPath" class="output-result" role="status">
           <div class="output-copy">
             <el-icon><CircleCheck /></el-icon>
@@ -84,171 +244,6 @@
         </div>
       </div>
     </section>
-
-    <div class="assistant-workspace">
-      <section class="assistant-section email-section" aria-labelledby="email-section-title">
-        <div class="section-heading">
-          <div>
-            <span class="section-index">02</span>
-            <h3 id="email-section-title">邮件正文模板</h3>
-          </div>
-          <el-button text :icon="Delete" :disabled="!hasValues" @click="clearValues">
-            清空填写
-          </el-button>
-        </div>
-        <div class="email-template-toolbar" aria-label="邮件正文模板管理">
-          <div class="template-library-controls">
-            <el-select
-              :model-value="activeEmailTemplateId"
-              class="email-template-select"
-              :disabled="templatePersistencePending"
-              aria-label="选择邮件正文模板"
-              @change="selectEmailTemplate"
-            >
-              <el-option
-                :value="BUILTIN_TEST_EMAIL_TEMPLATE_ID"
-                :label="builtinEmailTemplate.name"
-              />
-              <el-option
-                v-for="template in customEmailTemplates"
-                :key="template.id"
-                :value="template.id"
-                :label="template.name"
-                :title="template.name"
-              />
-            </el-select>
-            <div class="template-library-status" aria-live="polite">
-              <span>{{ emailPlaceholders.length }} 个字段</span>
-              <el-tag
-                size="small"
-                effect="plain"
-                :type="isEmailTemplateDirty ? 'warning' : 'info'"
-                class="template-dirty-status"
-              >
-                {{ isEmailTemplateDirty ? "未保存" : "无修改" }}
-              </el-tag>
-            </div>
-          </div>
-          <div class="template-library-actions">
-            <el-button
-              class="template-primary-action"
-              type="primary"
-              :icon="Check"
-              :disabled="!canSaveEmailTemplateChanges"
-              @click="saveEmailTemplateChanges"
-            >
-              保存修改
-            </el-button>
-            <el-button
-              class="template-primary-action"
-              :icon="Plus"
-              :disabled="templatePersistencePending || !emailTemplate.trim()"
-              @click="saveEmailTemplateAs"
-            >
-              另存为
-            </el-button>
-            <el-tooltip content="重命名当前模板" placement="top">
-              <el-button
-                :icon="EditPen"
-                circle
-                aria-label="重命名当前模板"
-                :disabled="templatePersistencePending || !activeCustomEmailTemplate"
-                @click="renameEmailTemplate"
-              />
-            </el-tooltip>
-            <el-tooltip content="删除当前模板" placement="top">
-              <el-button
-                :icon="Delete"
-                circle
-                aria-label="删除当前模板"
-                :disabled="templatePersistencePending || !activeCustomEmailTemplate"
-                @click="deleteEmailTemplate"
-              />
-            </el-tooltip>
-          </div>
-        </div>
-        <el-input
-          v-model="emailTemplate"
-          type="textarea"
-          :rows="8"
-          :disabled="templatePersistencePending"
-          resize="vertical"
-          class="email-template-input"
-          aria-label="邮件正文模板"
-        />
-        <div class="template-note">
-          使用 &#123;&#123;占位符&#125;&#125; 语法，字段会随模板内容自动更新。
-        </div>
-
-        <div class="fields-heading">
-          <span>邮件专用字段</span>
-          <span class="fields-count">{{ emailOnlyPlaceholders.length }} 项</span>
-        </div>
-        <div v-if="emailOnlyPlaceholders.length > 0" class="fields-list">
-          <el-form label-position="top" class="fields-form">
-            <el-form-item v-for="name in emailOnlyPlaceholders" :key="name" :label="name" required>
-              <el-input
-                v-model="values[name]"
-                :type="isMultilineFieldName(name) ? 'textarea' : 'text'"
-                :autosize="isMultilineFieldName(name) ? { minRows: 3, maxRows: 10 } : false"
-                resize="vertical"
-                :placeholder="`请输入${name}`"
-                :aria-label="name"
-                clearable
-              />
-            </el-form-item>
-          </el-form>
-        </div>
-        <p v-else-if="emailPlaceholders.length > 0" class="field-help">
-          邮件字段已在 Word 模板部分填写，输入值会自动同步到正文预览。
-        </p>
-        <el-empty v-else :image-size="48" description="邮件模板中暂无有效占位符" />
-      </section>
-
-      <section class="assistant-section preview-section" aria-labelledby="preview-section-title">
-        <div class="section-heading">
-          <div>
-            <span class="section-index">03</span>
-            <h3 id="preview-section-title">实时预览</h3>
-          </div>
-          <div class="preview-actions">
-            <el-button :icon="DocumentCopy" :disabled="!canCopyEmailTitle" @click="copyEmailTitle">
-              复制标题
-            </el-button>
-            <el-button
-              type="primary"
-              :icon="CopyDocument"
-              :disabled="missingEmailPlaceholders.length > 0 || !emailTemplate"
-              @click="copyEmail"
-            >
-              复制正文
-            </el-button>
-          </div>
-        </div>
-        <div class="email-title-row">
-          <span class="email-title-label">邮件标题</span>
-          <span class="email-title-text" :title="emailTitle">{{ emailTitle }}</span>
-        </div>
-        <p v-if="!titleFieldAvailable" class="validation-message" role="alert">
-          复制标题前请先选择含「应用系统名称」字段的 Word 模板
-        </p>
-        <p
-          v-else-if="missingEmailTitlePlaceholders.length > 0"
-          class="validation-message"
-          role="alert"
-        >
-          复制标题前请填写：{{ missingEmailTitlePlaceholders.join("、") }}
-        </p>
-        <pre class="email-preview" aria-label="邮件正文预览">{{ emailPreview }}</pre>
-        <div v-if="missingEmailPlaceholders.length > 0" class="validation-message" role="alert">
-          复制前请填写：{{ missingEmailPlaceholders.join("、") }}
-        </div>
-        <div v-else class="preview-ready">
-          <el-icon><CircleCheck /></el-icon>
-          邮件字段已填写完整，可复制正文
-        </div>
-      </section>
-    </div>
   </section>
 </template>
 
@@ -274,20 +269,27 @@ import {
   BUILTIN_TEST_EMAIL_TEMPLATE_ID,
   BUILTIN_TEST_EMAIL_TEMPLATE_NAME,
   DEFAULT_TEST_EMAIL_TEMPLATE,
-  DEFAULT_TEST_EMAIL_TITLE_TEMPLATE,
+  SALUTATION_PLACEHOLDER,
+  SYSTEM_NAME_PLACEHOLDER,
   type TestEmailBodyTemplate,
+  extractPlaceholders,
+  getFillablePlaceholders,
   getMissingPlaceholders,
   hasTestEmailTemplateNameConflict,
   isMultilineFieldName,
-  mergePlaceholders,
-  extractPlaceholders,
+  isTemplateOwnedPlaceholder,
   normalizeTestEmailBodyTemplates,
   renderEmailTemplate,
   renderEmailTitle,
 } from "../utils/testEmailAssistant";
 
 const LAST_EMAIL_TEMPLATE_ID_SETTING_KEY = "test-email-assistant:last-email-template-id";
-const EMAIL_TITLE_PLACEHOLDERS = extractPlaceholders(DEFAULT_TEST_EMAIL_TITLE_TEMPLATE);
+
+interface EmailTemplateSnapshot {
+  content: string;
+  systemName: string;
+  salutation: string;
+}
 
 const templatePath = ref("");
 const wordPlaceholders = ref<string[]>([]);
@@ -296,47 +298,75 @@ const builtinEmailTemplate = ref<TestEmailBodyTemplate>({
   id: BUILTIN_TEST_EMAIL_TEMPLATE_ID,
   name: BUILTIN_TEST_EMAIL_TEMPLATE_NAME,
   content: DEFAULT_TEST_EMAIL_TEMPLATE,
+  systemName: "",
+  salutation: "",
 });
 const customEmailTemplates = ref<TestEmailBodyTemplate[]>([]);
 const activeEmailTemplateId = ref(BUILTIN_TEST_EMAIL_TEMPLATE_ID);
-const loadedEmailTemplateContent = ref(DEFAULT_TEST_EMAIL_TEMPLATE);
+const loadedEmailTemplate = ref<EmailTemplateSnapshot>({
+  content: DEFAULT_TEST_EMAIL_TEMPLATE,
+  systemName: "",
+  salutation: "",
+});
 const templatePersistencePending = ref(true);
-const values = reactive<Record<string, string>>({});
+const values = reactive<Record<string, string>>({
+  [SYSTEM_NAME_PLACEHOLDER]: "",
+  [SALUTATION_PLACEHOLDER]: "",
+});
 const inspecting = ref(false);
 const generating = ref(false);
 const outputPath = ref("");
 const errorMessage = ref("");
 
+const systemName = computed({
+  get: () => values[SYSTEM_NAME_PLACEHOLDER] ?? "",
+  set: (value: string) => {
+    values[SYSTEM_NAME_PLACEHOLDER] = value;
+  },
+});
+const salutation = computed({
+  get: () => values[SALUTATION_PLACEHOLDER] ?? "",
+  set: (value: string) => {
+    values[SALUTATION_PLACEHOLDER] = value;
+  },
+});
+
 const emailPlaceholders = computed(() => extractPlaceholders(emailTemplate.value));
-const emailOnlyPlaceholders = computed(() =>
-  emailPlaceholders.value.filter((name) => !wordPlaceholders.value.includes(name)),
-);
-const allPlaceholders = computed(() =>
-  mergePlaceholders(
-    wordPlaceholders.value.map((name) => `{{${name}}}`).join(" "),
-    emailTemplate.value,
-  ),
+const fillablePlaceholders = computed(() =>
+  getFillablePlaceholders(wordPlaceholders.value, emailPlaceholders.value),
 );
 const missingEmailPlaceholders = computed(() =>
   getMissingPlaceholders(emailPlaceholders.value, values),
 );
 const missingWordPlaceholders = computed(() =>
-  getMissingPlaceholders(wordPlaceholders.value, values),
+  getMissingPlaceholders(
+    wordPlaceholders.value.filter((name) => !isTemplateOwnedPlaceholder(name)),
+    values,
+  ),
+);
+const missingSystemName = computed(() => !systemName.value.trim());
+const missingWordSalutation = computed(
+  () => wordPlaceholders.value.includes(SALUTATION_PLACEHOLDER) && !salutation.value.trim(),
 );
 const emailPreview = computed(() => renderEmailTemplate(emailTemplate.value, values));
 const emailTitle = computed(() => renderEmailTitle(values));
-const missingEmailTitlePlaceholders = computed(() =>
-  getMissingPlaceholders(EMAIL_TITLE_PLACEHOLDERS, values),
+const canCopyEmailTitle = computed(() => !missingSystemName.value);
+const canGenerateDocument = computed(
+  () =>
+    !!templatePath.value &&
+    wordPlaceholders.value.length > 0 &&
+    !missingSystemName.value &&
+    !missingWordSalutation.value &&
+    missingWordPlaceholders.value.length === 0,
 );
-const titleFieldAvailable = computed(() =>
-  EMAIL_TITLE_PLACEHOLDERS.every((name) => allPlaceholders.value.includes(name)),
+const hasValues = computed(() =>
+  fillablePlaceholders.value.some((name) => (values[name] ?? "").length > 0),
 );
-const canCopyEmailTitle = computed(
-  () => titleFieldAvailable.value && missingEmailTitlePlaceholders.value.length === 0,
-);
-const hasValues = computed(() => Object.values(values).some((value) => value.length > 0));
 const isEmailTemplateDirty = computed(
-  () => emailTemplate.value !== loadedEmailTemplateContent.value,
+  () =>
+    emailTemplate.value !== loadedEmailTemplate.value.content ||
+    systemName.value.trim() !== loadedEmailTemplate.value.systemName ||
+    salutation.value.trim() !== loadedEmailTemplate.value.salutation,
 );
 const activeCustomEmailTemplate = computed(
   () =>
@@ -358,7 +388,7 @@ const canSaveEmailTemplateChanges = computed(
 );
 
 watch(
-  allPlaceholders,
+  fillablePlaceholders,
   (names) => {
     for (const name of names) {
       if (!(name in values)) values[name] = "";
@@ -397,7 +427,7 @@ function findEmailTemplateById(id: string): TestEmailBodyTemplate {
     return builtinEmailTemplate.value;
   }
   const template = customEmailTemplates.value.find((item) => item.id === id);
-  if (!template) throw new Error(`找不到邮件正文模板：${id}`);
+  if (!template) throw new Error(`找不到邮件模板：${id}`);
   return template;
 }
 
@@ -423,11 +453,32 @@ function requireActiveCustomEmailTemplate(action: string): TestEmailBodyTemplate
   return template;
 }
 
+/** A blank preset never erases what the user typed; a filled one takes over the field. */
+function applyPresetValue(name: string, value: string) {
+  if (value.trim()) values[name] = value;
+}
+
 function applyEmailTemplate(template: TestEmailBodyTemplate, clearError = true) {
   activeEmailTemplateId.value = template.id;
-  loadedEmailTemplateContent.value = template.content;
+  loadedEmailTemplate.value = {
+    content: template.content,
+    systemName: template.systemName,
+    salutation: template.salutation,
+  };
   emailTemplate.value = template.content;
+  applyPresetValue(SYSTEM_NAME_PLACEHOLDER, template.systemName);
+  applyPresetValue(SALUTATION_PLACEHOLDER, template.salutation);
   if (clearError) errorMessage.value = "";
+}
+
+function replaceEmailTemplate(template: TestEmailBodyTemplate) {
+  if (template.id === BUILTIN_TEST_EMAIL_TEMPLATE_ID) {
+    builtinEmailTemplate.value = template;
+    return;
+  }
+  customEmailTemplates.value = customEmailTemplates.value.map((item) =>
+    item.id === template.id ? template : item,
+  );
 }
 
 async function selectEmailTemplate(id: string) {
@@ -437,24 +488,20 @@ async function selectEmailTemplate(id: string) {
   try {
     template = findEmailTemplateById(id);
   } catch (error) {
-    errorMessage.value = `切换邮件正文模板失败：${formatError(error)}`;
+    errorMessage.value = `切换邮件模板失败：${formatError(error)}`;
     return;
   }
 
   if (isEmailTemplateDirty.value) {
     try {
-      await ElMessageBox.confirm(
-        "当前邮件正文尚未保存，切换模板会丢失这些修改。",
-        "切换邮件正文模板",
-        {
-          type: "warning",
-          confirmButtonText: "放弃修改并切换",
-          cancelButtonText: "继续编辑",
-        },
-      );
+      await ElMessageBox.confirm("当前邮件模板尚未保存，切换模板会丢失这些修改。", "切换邮件模板", {
+        type: "warning",
+        confirmButtonText: "放弃修改并切换",
+        cancelButtonText: "继续编辑",
+      });
     } catch (error) {
       if (isMessageBoxCancellation(error)) return;
-      errorMessage.value = `切换邮件正文模板失败：${formatError(error)}`;
+      errorMessage.value = `切换邮件模板失败：${formatError(error)}`;
       return;
     }
   }
@@ -491,7 +538,7 @@ async function loadEmailTemplates() {
     );
     applyEmailTemplate(builtinEmailTemplate.value, false);
   } catch (error) {
-    errorMessage.value = `加载邮件正文模板失败：${formatError(error)}`;
+    errorMessage.value = `加载邮件模板失败：${formatError(error)}`;
   } finally {
     templatePersistencePending.value = false;
   }
@@ -509,7 +556,7 @@ async function restoreLastEmailTemplate() {
     const template = customEmailTemplates.value.find((item) => item.id === templateId);
     if (template) applyEmailTemplate(template, false);
   } catch (error) {
-    const restoreError = `恢复上次邮件正文模板失败：${formatError(error)}`;
+    const restoreError = `恢复上次邮件模板失败：${formatError(error)}`;
     errorMessage.value = errorMessage.value
       ? `${errorMessage.value}；${restoreError}`
       : restoreError;
@@ -527,7 +574,7 @@ async function persistLastEmailTemplateSelection(templateId: string) {
       value: templateId,
     });
   } catch (error) {
-    errorMessage.value = `保存上次邮件正文模板失败：${formatError(error)}`;
+    errorMessage.value = `保存上次邮件模板失败：${formatError(error)}`;
   } finally {
     templatePersistencePending.value = false;
   }
@@ -552,13 +599,13 @@ async function persistEmailTemplateChange<T>(
 async function saveEmailTemplateAs() {
   if (templatePersistencePending.value) return;
   if (!emailTemplate.value.trim()) {
-    errorMessage.value = "另存邮件正文模板失败：正文不能为空";
+    errorMessage.value = "另存邮件模板失败：正文不能为空";
     return;
   }
 
   let name: string;
   try {
-    const result = await ElMessageBox.prompt("输入新模板名称", "另存邮件正文模板", {
+    const result = await ElMessageBox.prompt("输入新模板名称", "另存邮件模板", {
       confirmButtonText: "保存",
       cancelButtonText: "取消",
       inputPlaceholder: "模板名称",
@@ -567,13 +614,13 @@ async function saveEmailTemplateAs() {
     name = result.value.trim();
   } catch (error) {
     if (isMessageBoxCancellation(error)) return;
-    errorMessage.value = `另存邮件正文模板失败：${formatError(error)}`;
+    errorMessage.value = `另存邮件模板失败：${formatError(error)}`;
     return;
   }
 
   const validationResult = validateEmailTemplateName(name);
   if (validationResult !== true) {
-    errorMessage.value = `另存邮件正文模板失败：${validationResult}`;
+    errorMessage.value = `另存邮件模板失败：${validationResult}`;
     return;
   }
 
@@ -582,23 +629,25 @@ async function saveEmailTemplateAs() {
       (await invokeToolByChannel("tool:test-email-assistant:create-email-template", {
         name,
         content: emailTemplate.value,
+        systemName: systemName.value.trim(),
+        salutation: salutation.value.trim(),
       })) as TestEmailBodyTemplate,
-    "另存邮件正文模板失败",
+    "另存邮件模板失败",
   );
   if (!newTemplate) return;
 
   customEmailTemplates.value = [...customEmailTemplates.value, newTemplate];
   applyEmailTemplate(newTemplate);
   await persistLastEmailTemplateSelection(newTemplate.id);
-  ElMessage.success("邮件正文模板已保存");
+  ElMessage.success("邮件模板已保存");
 }
 
 async function saveEmailTemplateChanges() {
   if (templatePersistencePending.value) return;
-  const currentTemplate = requireActiveEmailTemplate("保存邮件正文模板");
+  const currentTemplate = requireActiveEmailTemplate("保存邮件模板");
   if (!currentTemplate) return;
   if (!emailTemplate.value.trim()) {
-    errorMessage.value = "保存邮件正文模板失败：正文不能为空";
+    errorMessage.value = "保存邮件模板失败：正文不能为空";
     return;
   }
   if (!isEmailTemplateDirty.value) return;
@@ -609,31 +658,33 @@ async function saveEmailTemplateChanges() {
         id: currentTemplate.id,
         name: currentTemplate.name,
         content: emailTemplate.value,
+        systemName: systemName.value.trim(),
+        salutation: salutation.value.trim(),
       })) as TestEmailBodyTemplate,
-    "保存邮件正文模板失败",
+    "保存邮件模板失败",
   );
   if (!savedTemplate) return;
 
-  if (savedTemplate.id === BUILTIN_TEST_EMAIL_TEMPLATE_ID) {
-    builtinEmailTemplate.value = savedTemplate;
-  } else {
-    customEmailTemplates.value = customEmailTemplates.value.map((template) =>
-      template.id === currentTemplate.id ? savedTemplate : template,
-    );
-  }
-  loadedEmailTemplateContent.value = savedTemplate.content;
+  replaceEmailTemplate(savedTemplate);
+  loadedEmailTemplate.value = {
+    content: savedTemplate.content,
+    systemName: savedTemplate.systemName,
+    salutation: savedTemplate.salutation,
+  };
+  values[SYSTEM_NAME_PLACEHOLDER] = savedTemplate.systemName;
+  values[SALUTATION_PLACEHOLDER] = savedTemplate.salutation;
   errorMessage.value = "";
-  ElMessage.success("邮件正文模板修改已保存");
+  ElMessage.success("邮件模板修改已保存");
 }
 
 async function renameEmailTemplate() {
   if (templatePersistencePending.value) return;
-  const currentTemplate = requireActiveCustomEmailTemplate("重命名邮件正文模板");
+  const currentTemplate = requireActiveCustomEmailTemplate("重命名邮件模板");
   if (!currentTemplate) return;
 
   let name: string;
   try {
-    const result = await ElMessageBox.prompt("输入新的模板名称", "重命名邮件正文模板", {
+    const result = await ElMessageBox.prompt("输入新的模板名称", "重命名邮件模板", {
       inputValue: currentTemplate.name,
       confirmButtonText: "保存",
       cancelButtonText: "取消",
@@ -642,13 +693,13 @@ async function renameEmailTemplate() {
     name = result.value.trim();
   } catch (error) {
     if (isMessageBoxCancellation(error)) return;
-    errorMessage.value = `重命名邮件正文模板失败：${formatError(error)}`;
+    errorMessage.value = `重命名邮件模板失败：${formatError(error)}`;
     return;
   }
 
   const validationResult = validateEmailTemplateName(name, currentTemplate.id);
   if (validationResult !== true) {
-    errorMessage.value = `重命名邮件正文模板失败：${validationResult}`;
+    errorMessage.value = `重命名邮件模板失败：${validationResult}`;
     return;
   }
   if (name === currentTemplate.name) return;
@@ -659,35 +710,35 @@ async function renameEmailTemplate() {
         id: currentTemplate.id,
         name,
         content: currentTemplate.content,
+        systemName: currentTemplate.systemName,
+        salutation: currentTemplate.salutation,
       })) as TestEmailBodyTemplate,
-    "重命名邮件正文模板失败",
+    "重命名邮件模板失败",
   );
   if (!savedTemplate) return;
 
-  customEmailTemplates.value = customEmailTemplates.value.map((template) =>
-    template.id === currentTemplate.id ? savedTemplate : template,
-  );
+  replaceEmailTemplate(savedTemplate);
   errorMessage.value = "";
-  ElMessage.success("邮件正文模板已重命名");
+  ElMessage.success("邮件模板已重命名");
 }
 
 async function deleteEmailTemplate() {
   if (templatePersistencePending.value) return;
-  const currentTemplate = requireActiveCustomEmailTemplate("删除邮件正文模板");
+  const currentTemplate = requireActiveCustomEmailTemplate("删除邮件模板");
   if (!currentTemplate) return;
 
   const message = isEmailTemplateDirty.value
-    ? `确定删除“${currentTemplate.name}”吗？当前未保存的正文修改也会丢失。`
+    ? `确定删除“${currentTemplate.name}”吗？当前未保存的修改也会丢失。`
     : `确定删除“${currentTemplate.name}”吗？删除后无法恢复。`;
   try {
-    await ElMessageBox.confirm(message, "删除邮件正文模板", {
+    await ElMessageBox.confirm(message, "删除邮件模板", {
       type: "warning",
       confirmButtonText: "删除",
       cancelButtonText: "取消",
     });
   } catch (error) {
     if (isMessageBoxCancellation(error)) return;
-    errorMessage.value = `删除邮件正文模板失败：${formatError(error)}`;
+    errorMessage.value = `删除邮件模板失败：${formatError(error)}`;
     return;
   }
 
@@ -696,7 +747,7 @@ async function deleteEmailTemplate() {
       (await invokeToolByChannel("tool:test-email-assistant:delete-email-template", {
         id: currentTemplate.id,
       })) as { ok: boolean },
-    "删除邮件正文模板失败",
+    "删除邮件模板失败",
   );
   if (!deleted) return;
 
@@ -705,7 +756,7 @@ async function deleteEmailTemplate() {
   );
   applyEmailTemplate(findEmailTemplateById(BUILTIN_TEST_EMAIL_TEMPLATE_ID));
   await persistLastEmailTemplateSelection(BUILTIN_TEST_EMAIL_TEMPLATE_ID);
-  ElMessage.success("邮件正文模板已删除");
+  ElMessage.success("邮件模板已删除");
 }
 
 async function chooseTemplate() {
@@ -763,8 +814,9 @@ function applyWordTemplateInspection(result: TestEmailAssistantInspectResult, fa
   outputPath.value = "";
 }
 
+/** Clears per-report fields only; the template presets stay so the next report starts ready. */
 function clearValues() {
-  for (const name of Object.keys(values)) values[name] = "";
+  for (const name of fillablePlaceholders.value) values[name] = "";
   outputPath.value = "";
   errorMessage.value = "";
 }
@@ -784,12 +836,8 @@ async function copyEmail() {
 }
 
 async function copyEmailTitle() {
-  if (!titleFieldAvailable.value) {
-    errorMessage.value = "复制标题失败：请先选择含「应用系统名称」字段的 Word 模板";
-    return;
-  }
-  if (missingEmailTitlePlaceholders.value.length > 0) {
-    errorMessage.value = `复制标题失败：请填写 ${missingEmailTitlePlaceholders.value.join("、")}`;
+  if (missingSystemName.value) {
+    errorMessage.value = "复制标题失败：请先在上方模板栏填写系统名";
     return;
   }
   try {
@@ -802,6 +850,14 @@ async function copyEmailTitle() {
 }
 
 async function generateDocument() {
+  if (missingSystemName.value) {
+    errorMessage.value = "生成测试报告失败：请先在上方模板栏填写系统名";
+    return;
+  }
+  if (missingWordSalutation.value) {
+    errorMessage.value = "生成测试报告失败：请先在上方模板栏填写称呼";
+    return;
+  }
   if (missingWordPlaceholders.value.length > 0) {
     errorMessage.value = `生成测试报告失败：请填写 ${missingWordPlaceholders.value.join("、")}`;
     return;
@@ -842,13 +898,12 @@ async function revealOutput() {
   color: var(--lc-text);
 }
 
-.section-heading,
-.generate-row,
-.output-result,
+.template-bar-row,
 .placeholder-summary,
+.output-result,
 .output-copy,
-.preview-actions,
-.email-title-row {
+.section-meta,
+.section-heading {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -861,23 +916,77 @@ async function revealOutput() {
   letter-spacing: 0.08em;
 }
 
-.generate-hint p {
-  margin: 0;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.section-heading > :last-child,
-.generate-row > .el-button,
-.output-result > .el-button {
-  flex: 0 0 auto;
-}
-
 .assistant-section {
   min-width: 0;
   padding: 18px 2px;
   border-top: 1px solid var(--lc-border);
+}
+
+.template-bar {
+  padding-top: 2px;
+  border-top: 0;
+}
+
+.template-bar-row {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.template-bar-title {
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.email-template-select {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.email-template-select :deep(.el-select__wrapper),
+.email-template-select :deep(.el-select__selection),
+.email-template-select :deep(.el-select__selected-item) {
+  min-width: 0;
+}
+
+.email-template-select :deep(.el-select__selected-item) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.template-dirty-status {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 58px;
+  justify-content: center;
+}
+
+.template-library-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+.template-library-actions > .el-button + .el-button {
+  margin-left: 0;
+}
+
+.preset-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 14px;
+  margin-top: 12px;
+}
+
+.preset-form :deep(.el-form-item) {
+  margin-bottom: 8px;
+}
+
+.preset-form :deep(.el-form-item__label) {
+  margin-bottom: 4px;
+  line-height: 1.3;
 }
 
 .section-heading {
@@ -899,9 +1008,15 @@ async function revealOutput() {
   line-height: 1.4;
 }
 
+.section-meta {
+  flex: 0 0 auto;
+  gap: 10px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
 .section-status,
-.fields-count,
-.suggested-name {
+.fields-count {
   color: var(--el-text-color-secondary);
   font-size: 12px;
 }
@@ -934,84 +1049,22 @@ async function revealOutput() {
   line-height: 1.5;
 }
 
-.email-template-toolbar,
-.template-library-controls,
-.template-library-actions,
-.template-library-status {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.email-template-toolbar {
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px 12px;
-  margin-bottom: 10px;
-}
-
-.template-library-controls {
-  flex: 1 1 250px;
-  gap: 9px;
-}
-
-.email-template-select {
-  flex: 1 1 150px;
-  min-width: 0;
-}
-
-.email-template-select :deep(.el-select__wrapper),
-.email-template-select :deep(.el-select__selection),
-.email-template-select :deep(.el-select__selected-item) {
-  min-width: 0;
-}
-
-.email-template-select :deep(.el-select__selected-item) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.template-library-status {
-  flex: 0 0 auto;
-  gap: 6px;
-  color: var(--el-text-color-secondary);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.template-dirty-status {
-  box-sizing: border-box;
-  width: 58px;
-  justify-content: center;
-}
-
-.template-library-actions {
-  flex: 0 0 auto;
-  gap: 6px;
-}
-
-.template-library-actions > .el-button + .el-button {
-  margin-left: 0;
-}
-
 .assistant-workspace {
   display: grid;
-  grid-template-columns: minmax(260px, 0.92fr) minmax(0, 1.08fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.92fr);
   min-width: 0;
 }
 
-.assistant-workspace > .assistant-section {
+.compose-column,
+.preview-column {
   min-width: 0;
 }
 
-.email-section {
-  padding-right: 20px;
-  border-right: 1px solid var(--lc-border);
-}
-
-.preview-section {
+.preview-column {
+  display: flex;
+  flex-direction: column;
   padding-left: 20px;
+  border-left: 1px solid var(--lc-border);
 }
 
 .email-template-input :deep(textarea) {
@@ -1027,6 +1080,10 @@ async function revealOutput() {
   font-weight: 600;
 }
 
+.compose-column > .fields-heading:first-child {
+  margin-top: 0;
+}
+
 .fields-form :deep(.el-form-item) {
   margin-bottom: 12px;
 }
@@ -1038,17 +1095,11 @@ async function revealOutput() {
   overflow-wrap: anywhere;
 }
 
-.preview-actions {
-  flex: 0 0 auto;
-  gap: 8px;
-}
-
-.preview-actions > .el-button + .el-button {
-  margin-left: 0;
-}
-
 .email-title-row {
+  display: flex;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
   margin-bottom: 10px;
   padding: 9px 12px;
   border: 1px solid var(--lc-border);
@@ -1074,6 +1125,7 @@ async function revealOutput() {
 
 .email-preview {
   box-sizing: border-box;
+  flex: 1 1 auto;
   min-height: 230px;
   max-height: 430px;
   margin: 0;
@@ -1107,19 +1159,46 @@ async function revealOutput() {
   font-size: 12px;
 }
 
+.preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.preview-actions > .el-button + .el-button {
+  margin-left: 0;
+}
+
 .word-generation {
-  margin-top: 6px;
+  margin-top: 16px;
   padding-top: 16px;
   border-top: 1px solid var(--lc-border);
 }
 
 .generate-row {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
+  min-width: 0;
   gap: 18px;
 }
 
 .generate-hint {
   min-width: 0;
+}
+
+.generate-hint p {
+  margin: 0;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.generate-row > .el-button,
+.output-result > .el-button {
+  flex: 0 0 auto;
 }
 
 .output-result {
@@ -1164,33 +1243,17 @@ async function revealOutput() {
 }
 
 @media (max-width: 760px) {
+  .template-bar-row,
   .generate-row,
   .output-result {
     align-items: stretch;
     flex-direction: column;
   }
 
+  .template-dirty-status,
+  .template-library-actions,
   .generate-row > .el-button,
   .output-result > .el-button {
-    width: 100%;
-  }
-
-  .email-template-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .template-library-controls {
-    flex: 0 1 auto;
-    flex-wrap: wrap;
-    width: 100%;
-  }
-
-  .email-template-select {
-    flex-basis: 220px;
-  }
-
-  .template-library-actions {
     width: 100%;
   }
 
@@ -1198,22 +1261,24 @@ async function revealOutput() {
     flex: 1 1 120px;
   }
 
+  .preset-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .assistant-workspace {
     display: block;
   }
 
-  .email-section {
-    padding-right: 2px;
-    border-right: 0;
-  }
-
-  .preview-section {
-    padding-left: 2px;
+  .preview-column {
+    margin-top: 16px;
+    padding-top: 16px;
+    padding-left: 0;
+    border-top: 1px solid var(--lc-border);
+    border-left: 0;
   }
 
   .preview-actions {
-    flex-wrap: wrap;
-    justify-content: flex-end;
+    justify-content: flex-start;
   }
 }
 </style>

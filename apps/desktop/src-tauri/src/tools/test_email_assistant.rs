@@ -29,6 +29,10 @@ const ACTIONS: &[&str] = &[
 const LEGACY_EMAIL_TEMPLATES_SETTING_KEY: &str = "test-email-assistant:email-templates:v1";
 const BUILTIN_EMAIL_TEMPLATE_CONTENT_SETTING_KEY: &str =
     "test-email-assistant:builtin-email-template-content";
+const BUILTIN_EMAIL_TEMPLATE_SYSTEM_NAME_SETTING_KEY: &str =
+    "test-email-assistant:builtin-email-template-system-name";
+const BUILTIN_EMAIL_TEMPLATE_SALUTATION_SETTING_KEY: &str =
+    "test-email-assistant:builtin-email-template-salutation";
 const BUILTIN_EMAIL_TEMPLATE_ID: &str = "builtin-default";
 const BUILTIN_EMAIL_TEMPLATE_NAME: &str = "默认模板";
 const MAX_DOCX_BYTES: u64 = 100 * 1024 * 1024;
@@ -41,6 +45,8 @@ struct EmailBodyTemplate {
     id: String,
     name: String,
     content: String,
+    system_name: String,
+    salutation: String,
 }
 
 impl EmailBodyTemplate {
@@ -49,6 +55,8 @@ impl EmailBodyTemplate {
             "id": self.id,
             "name": self.name,
             "content": self.content,
+            "systemName": self.system_name,
+            "salutation": self.salutation,
         })
     }
 }
@@ -115,6 +123,8 @@ pub(super) fn ensure_schema_and_migrate(conn: &Connection) -> Result<(), String>
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
             content TEXT NOT NULL,
+            system_name TEXT NOT NULL DEFAULT '',
+            salutation TEXT NOT NULL DEFAULT '',
             sort_order INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -134,6 +144,14 @@ pub(super) fn ensure_schema_and_migrate(conn: &Connection) -> Result<(), String>
         );",
     )
     .map_err(|error| format!("create test email template schema failed: {error}"))?;
+
+    // 旧库补齐模板默认值列；ALTER TABLE ADD COLUMN 无 IF NOT EXISTS 语法，列已存在时报错直接忽略。
+    let _ = conn.execute_batch(
+        "ALTER TABLE test_email_body_templates ADD COLUMN system_name TEXT NOT NULL DEFAULT '';",
+    );
+    let _ = conn.execute_batch(
+        "ALTER TABLE test_email_body_templates ADD COLUMN salutation TEXT NOT NULL DEFAULT '';",
+    );
 
     migrate_legacy_email_templates(conn)
 }
@@ -214,6 +232,16 @@ fn parse_email_templates_value(value: &Value) -> Result<Vec<EmailBodyTemplate>, 
         let Some(content) = item.get("content").and_then(Value::as_str) else {
             continue;
         };
+        let system_name = item
+            .get("systemName")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        let salutation = item
+            .get("salutation")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
         let name = name.trim();
         let normalized_name = name.to_lowercase();
         if id.trim().is_empty()
@@ -229,6 +257,8 @@ fn parse_email_templates_value(value: &Value) -> Result<Vec<EmailBodyTemplate>, 
             id: id.to_string(),
             name: name.to_string(),
             content: content.to_string(),
+            system_name: system_name.to_string(),
+            salutation: salutation.to_string(),
         });
     }
 
@@ -267,13 +297,23 @@ pub(super) fn import_email_templates(
         .map_err(|error| format!("load test email template import order failed: {error}"))?;
     for template in templates {
         tx.execute(
-            "INSERT INTO test_email_body_templates (id, name, content, sort_order)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO test_email_body_templates
+                (id, name, content, system_name, salutation, sort_order)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 content = excluded.content,
+                system_name = excluded.system_name,
+                salutation = excluded.salutation,
                 updated_at = CURRENT_TIMESTAMP",
-            params![template.id, template.name, template.content, sort_order],
+            params![
+                template.id,
+                template.name,
+                template.content,
+                template.system_name,
+                template.salutation,
+                sort_order
+            ],
         )
         .map_err(|error| format!("import test email template failed: {error}"))?;
         sort_order += 1;
@@ -299,25 +339,33 @@ fn list_email_templates_with_conn(conn: &Connection) -> Result<Value, String> {
 fn load_saved_builtin_email_template(
     conn: &Connection,
 ) -> Result<Option<EmailBodyTemplate>, String> {
-    let content = conn
-        .query_row(
-            "SELECT value FROM user_settings WHERE key = ?1",
-            params![BUILTIN_EMAIL_TEMPLATE_CONTENT_SETTING_KEY],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .map_err(|error| format!("load built-in test email template failed: {error}"))?;
-    let Some(content) = content else {
+    let Some(content) = load_user_setting(conn, BUILTIN_EMAIL_TEMPLATE_CONTENT_SETTING_KEY)? else {
         return Ok(None);
     };
     if content.trim().is_empty() {
         return Err("stored built-in test email template content is empty".to_string());
     }
+    let system_name = load_user_setting(conn, BUILTIN_EMAIL_TEMPLATE_SYSTEM_NAME_SETTING_KEY)?
+        .unwrap_or_default();
+    let salutation =
+        load_user_setting(conn, BUILTIN_EMAIL_TEMPLATE_SALUTATION_SETTING_KEY)?.unwrap_or_default();
     Ok(Some(EmailBodyTemplate {
         id: BUILTIN_EMAIL_TEMPLATE_ID.to_string(),
         name: BUILTIN_EMAIL_TEMPLATE_NAME.to_string(),
         content,
+        system_name,
+        salutation,
     }))
+}
+
+fn load_user_setting(conn: &Connection, key: &str) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT value FROM user_settings WHERE key = ?1",
+        params![key],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(|error| format!("load built-in test email template failed: {error}"))
 }
 
 fn list_custom_email_templates_with_conn(
@@ -325,7 +373,7 @@ fn list_custom_email_templates_with_conn(
 ) -> Result<Vec<EmailBodyTemplate>, String> {
     let mut statement = conn
         .prepare(
-            "SELECT id, name, content
+            "SELECT id, name, content, system_name, salutation
              FROM test_email_body_templates
              ORDER BY sort_order ASC, created_at ASC, id ASC",
         )
@@ -336,6 +384,8 @@ fn list_custom_email_templates_with_conn(
                 id: row.get(0)?,
                 name: row.get(1)?,
                 content: row.get(2)?,
+                system_name: row.get(3)?,
+                salutation: row.get(4)?,
             })
         })
         .map_err(|error| format!("query test email templates failed: {error}"))?;
@@ -349,6 +399,8 @@ fn list_custom_email_templates_with_conn(
 fn create_email_template_with_conn(conn: &Connection, payload: &Value) -> Result<Value, String> {
     let name = required_email_template_name(payload)?;
     let content = required_email_template_content(payload)?;
+    let system_name = optional_email_template_preset(payload, "systemName")?;
+    let salutation = optional_email_template_preset(payload, "salutation")?;
     ensure_email_template_name_available(conn, &name, None)?;
     let id = format!("custom-{}", Uuid::new_v4());
     let sort_order = conn
@@ -359,31 +411,56 @@ fn create_email_template_with_conn(conn: &Connection, payload: &Value) -> Result
         )
         .map_err(|error| format!("load next test email template order failed: {error}"))?;
     conn.execute(
-        "INSERT INTO test_email_body_templates (id, name, content, sort_order)
-         VALUES (?1, ?2, ?3, ?4)",
-        params![id, name, content, sort_order],
+        "INSERT INTO test_email_body_templates
+            (id, name, content, system_name, salutation, sort_order)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![id, name, content, system_name, salutation, sort_order],
     )
     .map_err(|error| format!("create test email template failed: {error}"))?;
-    Ok(EmailBodyTemplate { id, name, content }.to_value())
+    Ok(EmailBodyTemplate {
+        id,
+        name,
+        content,
+        system_name,
+        salutation,
+    }
+    .to_value())
 }
 
 fn update_email_template_with_conn(conn: &Connection, payload: &Value) -> Result<Value, String> {
     let id = required_email_template_id(payload)?;
     let content = required_email_template_content(payload)?;
+    let system_name = optional_email_template_preset(payload, "systemName")?;
+    let salutation = optional_email_template_preset(payload, "salutation")?;
     if id == BUILTIN_EMAIL_TEMPLATE_ID {
-        conn.execute(
-            "INSERT INTO user_settings(key, value, updated_at)
-             VALUES(?1, ?2, CURRENT_TIMESTAMP)
-             ON CONFLICT(key) DO UPDATE SET
-                value = excluded.value,
-                updated_at = CURRENT_TIMESTAMP",
-            params![BUILTIN_EMAIL_TEMPLATE_CONTENT_SETTING_KEY, content],
-        )
-        .map_err(|error| format!("update built-in test email template failed: {error}"))?;
+        let stored = [
+            (BUILTIN_EMAIL_TEMPLATE_CONTENT_SETTING_KEY, content.as_str()),
+            (
+                BUILTIN_EMAIL_TEMPLATE_SYSTEM_NAME_SETTING_KEY,
+                system_name.as_str(),
+            ),
+            (
+                BUILTIN_EMAIL_TEMPLATE_SALUTATION_SETTING_KEY,
+                salutation.as_str(),
+            ),
+        ];
+        for (key, value) in stored {
+            conn.execute(
+                "INSERT INTO user_settings(key, value, updated_at)
+                 VALUES(?1, ?2, CURRENT_TIMESTAMP)
+                 ON CONFLICT(key) DO UPDATE SET
+                    value = excluded.value,
+                    updated_at = CURRENT_TIMESTAMP",
+                params![key, value],
+            )
+            .map_err(|error| format!("update built-in test email template failed: {error}"))?;
+        }
         return Ok(EmailBodyTemplate {
             id,
             name: BUILTIN_EMAIL_TEMPLATE_NAME.to_string(),
             content,
+            system_name,
+            salutation,
         }
         .to_value());
     }
@@ -393,15 +470,23 @@ fn update_email_template_with_conn(conn: &Connection, payload: &Value) -> Result
     let changed = conn
         .execute(
             "UPDATE test_email_body_templates
-             SET name = ?1, content = ?2, updated_at = CURRENT_TIMESTAMP
-             WHERE id = ?3",
-            params![name, content, id],
+             SET name = ?1, content = ?2, system_name = ?3, salutation = ?4,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?5",
+            params![name, content, system_name, salutation, id],
         )
         .map_err(|error| format!("update test email template failed: {error}"))?;
     if changed == 0 {
         return Err(format!("test email template not found: {id}"));
     }
-    Ok(EmailBodyTemplate { id, name, content }.to_value())
+    Ok(EmailBodyTemplate {
+        id,
+        name,
+        content,
+        system_name,
+        salutation,
+    }
+    .to_value())
 }
 
 fn delete_email_template_with_conn(conn: &Connection, payload: &Value) -> Result<Value, String> {
@@ -455,6 +540,14 @@ fn required_email_template_content(payload: &Value) -> Result<String, String> {
         .filter(|value| !value.trim().is_empty())
         .ok_or("test email template content is required")?;
     Ok(content.to_string())
+}
+
+fn optional_email_template_preset(payload: &Value, key: &str) -> Result<String, String> {
+    match payload.get(key) {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(Value::String(value)) => Ok(value.trim().to_string()),
+        Some(_) => Err(format!("test email template {key} must be text")),
+    }
 }
 
 fn ensure_email_template_name_available(
@@ -1384,8 +1477,20 @@ mod tests {
         assert_eq!(
             list_email_templates_with_conn(&conn).expect("list migrated templates"),
             json!([
-                { "id": "custom-one", "name": "模板一", "content": "正文一" },
-                { "id": "custom-two", "name": "模板二", "content": "正文二" }
+                {
+                    "id": "custom-one",
+                    "name": "模板一",
+                    "content": "正文一",
+                    "systemName": "",
+                    "salutation": ""
+                },
+                {
+                    "id": "custom-two",
+                    "name": "模板二",
+                    "content": "正文二",
+                    "systemName": "",
+                    "salutation": ""
+                }
             ])
         );
         let legacy_count: i64 = conn
@@ -1588,7 +1693,9 @@ mod tests {
             &json!({
                 "id": BUILTIN_EMAIL_TEMPLATE_ID,
                 "name": "客户端名称不应覆盖默认名称",
-                "content": "保存后的默认正文"
+                "content": "保存后的默认正文",
+                "systemName": " OA系统 ",
+                "salutation": "张工"
             }),
         )
         .expect("save built-in template");
@@ -1597,7 +1704,9 @@ mod tests {
             json!({
                 "id": BUILTIN_EMAIL_TEMPLATE_ID,
                 "name": BUILTIN_EMAIL_TEMPLATE_NAME,
-                "content": "保存后的默认正文"
+                "content": "保存后的默认正文",
+                "systemName": "OA系统",
+                "salutation": "张工"
             })
         );
         assert_eq!(
@@ -1606,7 +1715,9 @@ mod tests {
                 {
                     "id": BUILTIN_EMAIL_TEMPLATE_ID,
                     "name": BUILTIN_EMAIL_TEMPLATE_NAME,
-                    "content": "保存后的默认正文"
+                    "content": "保存后的默认正文",
+                    "systemName": "OA系统",
+                    "salutation": "张工"
                 },
                 custom
             ])
@@ -1621,6 +1732,31 @@ mod tests {
         )
         .unwrap_err()
         .contains("cannot be deleted"));
+    }
+
+    #[test]
+    fn built_in_template_saved_before_presets_existed_still_loads() {
+        let conn = template_connection();
+        ensure_schema_and_migrate(&conn).expect("initialize schema");
+        conn.execute(
+            "INSERT INTO user_settings (key, value) VALUES (?1, ?2)",
+            params![
+                BUILTIN_EMAIL_TEMPLATE_CONTENT_SETTING_KEY,
+                "旧版默认正文 {{称呼}}"
+            ],
+        )
+        .expect("seed legacy built-in content");
+
+        assert_eq!(
+            list_email_templates_with_conn(&conn).expect("list templates"),
+            json!([{
+                "id": BUILTIN_EMAIL_TEMPLATE_ID,
+                "name": BUILTIN_EMAIL_TEMPLATE_NAME,
+                "content": "旧版默认正文 {{称呼}}",
+                "systemName": "",
+                "salutation": ""
+            }])
+        );
     }
 
     #[test]
@@ -1646,7 +1782,13 @@ mod tests {
         import_email_templates(
             &conn,
             &json!([
-                { "id": "custom-imported", "name": "已更新", "content": "更新正文" },
+                {
+                    "id": "custom-imported",
+                    "name": "已更新",
+                    "content": "更新正文",
+                    "systemName": "OA系统",
+                    "salutation": "李老师"
+                },
                 { "id": "custom-added", "name": "追加模板", "content": "追加正文" }
             ]),
             false,
@@ -1656,8 +1798,20 @@ mod tests {
         assert_eq!(
             merged,
             json!([
-                { "id": "custom-imported", "name": "已更新", "content": "更新正文" },
-                { "id": "custom-added", "name": "追加模板", "content": "追加正文" }
+                {
+                    "id": "custom-imported",
+                    "name": "已更新",
+                    "content": "更新正文",
+                    "systemName": "OA系统",
+                    "salutation": "李老师"
+                },
+                {
+                    "id": "custom-added",
+                    "name": "追加模板",
+                    "content": "追加正文",
+                    "systemName": "",
+                    "salutation": ""
+                }
             ])
         );
 
@@ -1672,6 +1826,105 @@ mod tests {
             export_email_templates(&conn).expect("export templates after rollback"),
             merged
         );
+    }
+
+    #[test]
+    fn adds_template_preset_columns_to_legacy_databases_without_losing_rows() {
+        let conn = Connection::open_in_memory().expect("open template database");
+        conn.execute_batch(
+            "CREATE TABLE user_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE test_email_body_templates (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                content TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO test_email_body_templates (id, name, content, sort_order)
+            VALUES ('custom-legacy', '旧模板', '旧正文', 0);",
+        )
+        .expect("seed legacy schema");
+
+        ensure_schema_and_migrate(&conn).expect("upgrade legacy schema");
+        let columns: Vec<String> = {
+            let mut statement = conn
+                .prepare("PRAGMA table_info(test_email_body_templates)")
+                .expect("prepare table info");
+            statement
+                .query_map([], |row| row.get::<_, String>(1))
+                .expect("query table info")
+                .map(|row| row.expect("read table info"))
+                .collect()
+        };
+        assert!(columns.contains(&"system_name".to_string()));
+        assert!(columns.contains(&"salutation".to_string()));
+        assert_eq!(
+            export_email_templates(&conn).expect("export upgraded templates"),
+            json!([{
+                "id": "custom-legacy",
+                "name": "旧模板",
+                "content": "旧正文",
+                "systemName": "",
+                "salutation": ""
+            }])
+        );
+
+        ensure_schema_and_migrate(&conn).expect("repeat upgrade keeps columns");
+        assert_eq!(
+            export_email_templates(&conn).expect("export after repeat upgrade"),
+            json!([{
+                "id": "custom-legacy",
+                "name": "旧模板",
+                "content": "旧正文",
+                "systemName": "",
+                "salutation": ""
+            }])
+        );
+    }
+
+    #[test]
+    fn custom_email_template_round_trips_system_name_and_salutation() {
+        let conn = template_connection();
+        ensure_schema_and_migrate(&conn).expect("initialize schema");
+
+        let created = create_email_template_with_conn(
+            &conn,
+            &json!({
+                "name": "OA 场景",
+                "content": "{{称呼}}：\n{{功能需求内容}}",
+                "systemName": " OA系统 ",
+                "salutation": "张工"
+            }),
+        )
+        .expect("create template with preset");
+        assert_eq!(created["systemName"], "OA系统");
+        assert_eq!(created["salutation"], "张工");
+
+        let id = created["id"].as_str().unwrap().to_string();
+        let cleared = update_email_template_with_conn(
+            &conn,
+            &json!({ "id": id, "name": "OA 场景", "content": "新正文" }),
+        )
+        .expect("clear preset values");
+        assert_eq!(cleared["systemName"], "");
+        assert_eq!(cleared["salutation"], "");
+
+        assert!(update_email_template_with_conn(
+            &conn,
+            &json!({
+                "id": id,
+                "name": "OA 场景",
+                "content": "新正文",
+                "systemName": 42
+            })
+        )
+        .unwrap_err()
+        .contains("systemName must be text"));
     }
 
     #[test]

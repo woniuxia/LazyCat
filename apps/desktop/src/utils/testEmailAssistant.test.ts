@@ -3,10 +3,14 @@ import {
   BUILTIN_TEST_EMAIL_TEMPLATE_ID,
   BUILTIN_TEST_EMAIL_TEMPLATE_NAME,
   DEFAULT_TEST_EMAIL_TITLE_TEMPLATE,
+  SALUTATION_PLACEHOLDER,
+  SYSTEM_NAME_PLACEHOLDER,
   extractPlaceholders,
+  getFillablePlaceholders,
   getMissingPlaceholders,
   hasTestEmailTemplateNameConflict,
   isMultilineFieldName,
+  isTemplateOwnedPlaceholder,
   mergePlaceholders,
   normalizeTestEmailBodyTemplates,
   renderEmailTemplate,
@@ -34,8 +38,36 @@ describe("test email assistant body template utilities", () => {
         id: BUILTIN_TEST_EMAIL_TEMPLATE_ID,
         name: BUILTIN_TEST_EMAIL_TEMPLATE_NAME,
         content: "默认正文",
+        systemName: "",
+        salutation: "",
       },
-      { id: "id-3", name: "有效模板", content: "正文" },
+      {
+        id: "id-3",
+        name: "有效模板",
+        content: "正文",
+        systemName: "",
+        salutation: "",
+      },
+    ]);
+  });
+
+  it("keeps trimmed template presets and drops non-text ones", () => {
+    expect(
+      normalizeTestEmailBodyTemplates([
+        {
+          id: "id-1",
+          name: "模板",
+          content: "正文",
+          systemName: "  OA系统  ",
+          salutation: " 张工 ",
+        },
+        { id: "id-2", name: "旧模板", content: "旧正文" },
+        { id: "id-3", name: "异常模板", content: "正文", systemName: 42, salutation: null },
+      ]),
+    ).toEqual([
+      { id: "id-1", name: "模板", content: "正文", systemName: "OA系统", salutation: "张工" },
+      { id: "id-2", name: "旧模板", content: "旧正文", systemName: "", salutation: "" },
+      { id: "id-3", name: "异常模板", content: "正文", systemName: "", salutation: "" },
     ]);
   });
 
@@ -44,7 +76,15 @@ describe("test email assistant body template utilities", () => {
       normalizeTestEmailBodyTemplates([
         { id: "id-1", name: "  发布通知  ", content: "  第一行\n第二行  " },
       ]),
-    ).toEqual([{ id: "id-1", name: "发布通知", content: "  第一行\n第二行  " }]);
+    ).toEqual([
+      {
+        id: "id-1",
+        name: "发布通知",
+        content: "  第一行\n第二行  ",
+        systemName: "",
+        salutation: "",
+      },
+    ]);
   });
 
   it("deduplicates ids and case-insensitive trimmed names in first-seen order", () => {
@@ -56,15 +96,15 @@ describe("test email assistant body template utilities", () => {
         { id: "id-3", name: "模板 C", content: "正文 3" },
       ]),
     ).toEqual([
-      { id: "id-1", name: "模板 A", content: "正文 1" },
-      { id: "id-3", name: "模板 C", content: "正文 3" },
+      { id: "id-1", name: "模板 A", content: "正文 1", systemName: "", salutation: "" },
+      { id: "id-3", name: "模板 C", content: "正文 3", systemName: "", salutation: "" },
     ]);
   });
 
   it("detects normalized name conflicts and can exclude the current template", () => {
     const templates = [
-      { id: "id-1", name: "发布通知", content: "正文 1" },
-      { id: "id-2", name: "回归测试", content: "正文 2" },
+      { id: "id-1", name: "发布通知", content: "正文 1", systemName: "", salutation: "" },
+      { id: "id-2", name: "回归测试", content: "正文 2", systemName: "", salutation: "" },
     ];
 
     expect(hasTestEmailTemplateNameConflict(templates, "  发布通知  ")).toBe(true);
@@ -109,6 +149,29 @@ describe("test email assistant placeholder utilities", () => {
     expect(renderEmailTemplate("{{称呼}}：{{内容}}", { 称呼: "张三", 内容: "A & <B>\nC" })).toBe(
       "张三：A & <B>\nC",
     );
+  });
+});
+
+describe("test email assistant fillable field utilities", () => {
+  it("marks the template-owned placeholders", () => {
+    expect(isTemplateOwnedPlaceholder(SYSTEM_NAME_PLACEHOLDER)).toBe(true);
+    expect(isTemplateOwnedPlaceholder(SALUTATION_PLACEHOLDER)).toBe(true);
+    expect(isTemplateOwnedPlaceholder("功能需求内容")).toBe(false);
+  });
+
+  it("merges Word and email placeholders while excluding template-owned ones", () => {
+    expect(
+      getFillablePlaceholders(
+        [SYSTEM_NAME_PLACEHOLDER, "功能需求内容", SALUTATION_PLACEHOLDER],
+        ["称呼", "功能需求内容", "测试步骤"],
+      ),
+    ).toEqual(["功能需求内容", "测试步骤"]);
+  });
+
+  it("keeps Word order first and tolerates either side being empty", () => {
+    expect(getFillablePlaceholders(["乙", "甲"], ["甲", "丙"])).toEqual(["乙", "甲", "丙"]);
+    expect(getFillablePlaceholders([], ["甲"])).toEqual(["甲"]);
+    expect(getFillablePlaceholders([SYSTEM_NAME_PLACEHOLDER], [])).toEqual([]);
   });
 });
 

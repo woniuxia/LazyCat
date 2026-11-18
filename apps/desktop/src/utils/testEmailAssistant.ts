@@ -6,10 +6,15 @@ export const DEFAULT_TEST_EMAIL_TITLE_TEMPLATE = "{{应用系统名称}}功能�
 export const BUILTIN_TEST_EMAIL_TEMPLATE_ID = "builtin-default";
 export const BUILTIN_TEST_EMAIL_TEMPLATE_NAME = "默认模板";
 
+export const SYSTEM_NAME_PLACEHOLDER = "应用系统名称";
+export const SALUTATION_PLACEHOLDER = "称呼";
+
 export interface TestEmailBodyTemplate {
   id: string;
   name: string;
   content: string;
+  systemName: string;
+  salutation: string;
 }
 
 const PLACEHOLDER_OPEN = "{{";
@@ -46,10 +51,20 @@ export function normalizeTestEmailBodyTemplates(value: unknown): TestEmailBodyTe
 
     seenIds.add(id);
     if (!isBuiltin) seenNames.add(normalizedName);
-    templates.push({ id, name: trimmedName, content });
+    templates.push({
+      id,
+      name: trimmedName,
+      content,
+      systemName: normalizePresetText(item.systemName),
+      salutation: normalizePresetText(item.salutation),
+    });
   }
 
   return templates;
+}
+
+function normalizePresetText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
 }
 
 export function hasTestEmailTemplateNameConflict(
@@ -108,6 +123,24 @@ export function mergePlaceholders(...sources: string[]): string[] {
 
 export function isMultilineFieldName(name: string): boolean {
   return MULTILINE_FIELD_KEYWORDS.some((keyword) => name.includes(keyword));
+}
+
+/** System name and salutation belong to the email template, so they never appear as fillable fields. */
+export function isTemplateOwnedPlaceholder(name: string): boolean {
+  return name === SYSTEM_NAME_PLACEHOLDER || name === SALUTATION_PLACEHOLDER;
+}
+
+/** Merges Word and email placeholders into one fillable list, keeping first-seen order. */
+export function getFillablePlaceholders(
+  wordPlaceholders: readonly string[],
+  emailPlaceholders: readonly string[],
+): string[] {
+  const names: string[] = [];
+  for (const name of [...wordPlaceholders, ...emailPlaceholders]) {
+    if (isTemplateOwnedPlaceholder(name) || names.includes(name)) continue;
+    names.push(name);
+  }
+  return names;
 }
 
 export function getMissingPlaceholders(
