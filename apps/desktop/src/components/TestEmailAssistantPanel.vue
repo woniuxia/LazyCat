@@ -976,7 +976,9 @@ async function revealOutput() {
 }
 
 .email-template-input {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
 }
 
 .section-heading {
@@ -1055,6 +1057,7 @@ async function revealOutput() {
 }
 
 .email-template-input :deep(textarea) {
+  flex: 1 1 auto;
   min-height: 200px;
   line-height: 1.6;
 }
