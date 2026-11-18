@@ -178,68 +178,56 @@
         </div>
         <span v-if="templatePath" class="section-status">已检查</span>
       </div>
-      <el-input
-        :model-value="templatePath"
-        readonly
-        class="template-path"
-        placeholder="选择含有 &#123;&#123;占位符&#125;&#125; 的 .docx 文件"
-        :title="templatePath || undefined"
-      >
-        <template #append>
-          <el-button :icon="Refresh" :loading="inspecting" @click="chooseTemplate">
-            {{ templatePath ? "更换" : "选择" }}
-          </el-button>
-        </template>
-      </el-input>
+      <div class="word-toolbar">
+        <el-input
+          :model-value="templatePath"
+          readonly
+          class="template-path"
+          placeholder="选择含有 &#123;&#123;占位符&#125;&#125; 的 .docx 文件"
+          :title="templatePath || undefined"
+        >
+          <template #append>
+            <el-button :icon="Refresh" :loading="inspecting" @click="chooseTemplate">
+              {{ templatePath ? "更换" : "选择" }}
+            </el-button>
+          </template>
+        </el-input>
+        <el-button
+          type="primary"
+          :icon="DocumentAdd"
+          :loading="generating"
+          :disabled="!canGenerateDocument"
+          @click="generateDocument"
+        >
+          生成 Word 测试报告
+        </el-button>
+      </div>
       <div v-if="wordPlaceholders.length > 0" class="placeholder-summary">
         <span class="summary-label">已识别字段</span>
         <el-tag v-for="name in wordPlaceholders" :key="name" size="small" effect="plain">
           {{ name }}
         </el-tag>
       </div>
-      <p v-if="wordPlaceholders.length > 0" class="field-help">
-        系统名、称呼在上方「参数」中填写，这里不重复列出。
-      </p>
-      <p v-else class="field-help">选择模板后会自动读取正文、页眉、页脚等 Word XML 中的字段。</p>
-
-      <div class="word-generation">
-        <div class="generate-row">
-          <div class="generate-hint">
-            <p>生成文件会放在 Word 模板所在目录，原模板不会被修改。</p>
-            <div v-if="missingSystemName" class="validation-message" role="alert">
-              生成前请在上方参数中填写系统名
-            </div>
-            <div v-else-if="missingWordSalutation" class="validation-message" role="alert">
-              生成前请在上方参数中填写称呼
-            </div>
-            <div
-              v-else-if="missingWordPlaceholders.length > 0"
-              class="validation-message"
-              role="alert"
-            >
-              生成前请填写：{{ missingWordPlaceholders.join("、") }}
-            </div>
-          </div>
-          <el-button
-            type="primary"
-            :icon="DocumentAdd"
-            :loading="generating"
-            :disabled="!canGenerateDocument"
-            @click="generateDocument"
-          >
-            生成 Word 测试报告
-          </el-button>
+      <template v-if="templatePath">
+        <div v-if="missingSystemName" class="validation-message" role="alert">
+          生成前请在上方参数中填写系统名
         </div>
-        <div v-if="outputPath" class="output-result" role="status">
-          <div class="output-copy">
-            <el-icon><CircleCheck /></el-icon>
-            <div>
-              <strong>已生成测试报告</strong>
-              <span :title="outputPath">{{ outputPath }}</span>
-            </div>
-          </div>
-          <el-button :icon="FolderOpened" @click="revealOutput">打开所在位置</el-button>
+        <div v-else-if="missingWordSalutation" class="validation-message" role="alert">
+          生成前请在上方参数中填写称呼
         </div>
+        <div v-else-if="missingWordPlaceholders.length > 0" class="validation-message" role="alert">
+          生成前请填写：{{ missingWordPlaceholders.join("、") }}
+        </div>
+      </template>
+      <div v-if="outputPath" class="output-result" role="status">
+        <div class="output-copy">
+          <el-icon><CircleCheck /></el-icon>
+          <div>
+            <strong>已生成测试报告</strong>
+            <span :title="outputPath">{{ outputPath }}</span>
+          </div>
+        </div>
+        <el-button :icon="FolderOpened" @click="revealOutput">打开所在位置</el-button>
       </div>
     </section>
   </section>
@@ -1027,7 +1015,8 @@ async function revealOutput() {
 }
 
 .template-path {
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .placeholder-summary {
@@ -1040,7 +1029,6 @@ async function revealOutput() {
   margin-right: 4px;
 }
 
-.field-help,
 .template-note {
   margin: 10px 0 0;
   color: var(--el-text-color-secondary);
@@ -1190,32 +1178,17 @@ async function revealOutput() {
   font-size: 12px;
 }
 
-.word-generation {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--lc-border);
-}
-
-.generate-row {
+.word-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  min-width: 0;
-  gap: 18px;
-}
-
-.generate-hint {
+  gap: 8px;
   min-width: 0;
 }
 
-.generate-hint p {
-  margin: 0;
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
-  line-height: 1.6;
+.word-toolbar > .el-button {
+  flex: 0 0 auto;
 }
 
-.generate-row > .el-button,
 .output-result > .el-button {
   flex: 0 0 auto;
 }
@@ -1278,13 +1251,20 @@ async function revealOutput() {
 }
 
 @media (max-width: 760px) {
-  .generate-row,
+  .word-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .word-toolbar > .el-button {
+    width: 100%;
+  }
+
   .output-result {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .generate-row > .el-button,
   .output-result > .el-button {
     width: 100%;
   }
