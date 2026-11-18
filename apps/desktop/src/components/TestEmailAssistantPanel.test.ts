@@ -344,6 +344,7 @@ describe("TestEmailAssistantPanel source structure", () => {
     expect(source).toContain('v-for="template in customEmailTemplates"');
     expect(source).toContain("另存为");
     expect(source).toContain("保存修改");
+    expect(source).toContain('aria-label="另存为新模板"');
     expect(source).toContain('aria-label="重命名当前模板"');
     expect(source).toContain('aria-label="删除当前模板"');
   });
@@ -389,6 +390,9 @@ describe("TestEmailAssistantPanel source structure", () => {
     expect(templatePosition).toBeGreaterThan(-1);
     expect(templatePosition).toBeLessThan(paramsPosition);
     expect(paramsPosition).toBeLessThan(previewPosition);
+    const wordBlockPosition = source.indexOf('class="word-block"');
+    expect(wordBlockPosition).toBeGreaterThan(previewPosition);
+    expect(source).not.toContain('class="assistant-section word-section"');
     expect(source).toContain(
       "grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr) minmax(0, 1fr)",
     );
@@ -399,16 +403,20 @@ describe("TestEmailAssistantPanel source structure", () => {
 
   it("keeps template commands beside the selector and floats copy actions over the preview", () => {
     const select = source.indexOf('aria-label="选择邮件模板"');
-    const saveAs = source.indexOf("另存为");
     const menu = source.indexOf('aria-label="更多模板操作"');
+    const saveAs = source.indexOf('aria-label="另存为新模板"');
+    const rename = source.indexOf('aria-label="重命名当前模板"');
+    const remove = source.indexOf('aria-label="删除当前模板"');
     const save = source.indexOf("保存修改");
     const previewWrap = source.indexOf('class="preview-wrap"');
     const copyTitle = source.indexOf("复制标题");
     const copyBody = source.indexOf("复制正文");
     expect(select).toBeGreaterThan(-1);
-    expect(select).toBeLessThan(saveAs);
-    expect(saveAs).toBeLessThan(menu);
-    expect(menu).toBeLessThan(save);
+    expect(select).toBeLessThan(menu);
+    expect(menu).toBeLessThan(saveAs);
+    expect(saveAs).toBeLessThan(rename);
+    expect(rename).toBeLessThan(remove);
+    expect(remove).toBeLessThan(save);
     expect(source).toContain('class="template-toolbar"');
     expect(previewWrap).toBeGreaterThan(-1);
     expect(previewWrap).toBeLessThan(copyTitle);
@@ -506,7 +514,7 @@ describe("TestEmailAssistantPanel template presets", () => {
       findNodeByAriaLabel(root, "选择邮件模板")?.props.onChange as (value: string) => Promise<void>
     )("custom-one");
     await flushPanel();
-    await (findButton(root, "另存为")?.props.onClick as () => Promise<void>)();
+    await (findNodeByAriaLabel(root, "另存为新模板")?.props.onClick as () => Promise<void>)();
     await flushPanel();
 
     const createCall = bridgeHarness.invokeToolByChannel.mock.calls.find(
@@ -519,6 +527,25 @@ describe("TestEmailAssistantPanel template presets", () => {
       salutation: "张工",
     });
     expect(modelValue(findNodeByAriaLabel(root, "选择邮件模板"))).toBe("custom-created");
+    app.unmount();
+  });
+
+  it("keeps the template menu usable on the built-in template with rename/delete disabled", async () => {
+    const { app, root } = await mountPanel(storedTemplates);
+
+    expect(findNodeByAriaLabel(root, "更多模板操作")?.props.disabled).toBe(false);
+    expect(findNodeByAriaLabel(root, "另存为新模板")?.props.disabled).toBe(false);
+    expect(findNodeByAriaLabel(root, "重命名当前模板")?.props.disabled).toBe(true);
+    expect(findNodeByAriaLabel(root, "删除当前模板")?.props.disabled).toBe(true);
+
+    await (
+      findNodeByAriaLabel(root, "选择邮件模板")?.props.onChange as (value: string) => Promise<void>
+    )("custom-one");
+    await flushPanel();
+
+    expect(findNodeByAriaLabel(root, "另存为新模板")?.props.disabled).toBe(false);
+    expect(findNodeByAriaLabel(root, "重命名当前模板")?.props.disabled).toBe(false);
+    expect(findNodeByAriaLabel(root, "删除当前模板")?.props.disabled).toBe(false);
     app.unmount();
   });
 
@@ -695,7 +722,7 @@ describe("TestEmailAssistantPanel word report", () => {
     expect(setInputValue(root, "功能需求内容", "1.REQ001 描述")).toBe(true);
     await flushPanel();
 
-    expect(nodeText(root)).toContain("生成前请在上方参数中填写系统名");
+    expect(nodeText(root)).toContain("生成前请在参数中填写系统名");
     expect(findButton(root, "生成 Word 测试报告")?.props.disabled).toBe(true);
 
     expect(setInputValue(root, "系统名", "OA系统")).toBe(true);
@@ -717,7 +744,7 @@ describe("TestEmailAssistantPanel word report", () => {
     expect(setInputValue(root, "功能需求内容", "1.REQ001 描述")).toBe(true);
     await flushPanel();
 
-    expect(nodeText(root)).toContain("生成前请在上方参数中填写称呼");
+    expect(nodeText(root)).toContain("生成前请在参数中填写称呼");
 
     expect(setInputValue(root, "称呼", "张工")).toBe(true);
     await flushPanel();
@@ -903,7 +930,9 @@ describe("TestEmailAssistantPanel template library behavior", () => {
     expect(setInputValue(root, "系统名", "OA系统")).toBe(true);
     await flushPanel();
 
-    const savePromise = (findButton(root, "另存为")?.props.onClick as () => Promise<void>)();
+    const savePromise = (
+      findNodeByAriaLabel(root, "另存为新模板")?.props.onClick as () => Promise<void>
+    )();
     await flushPanel();
 
     const createCall = bridgeHarness.invokeToolByChannel.mock.calls.find(

@@ -5,7 +5,6 @@
     <section class="assistant-section email-section" aria-labelledby="email-section-title">
       <div class="section-heading">
         <div>
-          <span class="section-index">01</span>
           <h3 id="email-section-title">邮件</h3>
         </div>
         <div class="section-meta">
@@ -45,28 +44,33 @@
                 :title="template.name"
               />
             </el-select>
-            <el-button
-              :icon="Plus"
-              :disabled="templatePersistencePending || !emailTemplate.trim()"
-              @click="saveEmailTemplateAs"
-            >
-              另存为
-            </el-button>
-            <el-dropdown
-              trigger="click"
-              :disabled="templatePersistencePending || !activeCustomEmailTemplate"
-            >
+            <el-dropdown trigger="click" :disabled="templatePersistencePending">
               <el-button
                 :icon="MoreFilled"
                 aria-label="更多模板操作"
-                :disabled="templatePersistencePending || !activeCustomEmailTemplate"
+                :disabled="templatePersistencePending"
               />
               <template #dropdown>
                 <el-dropdown-menu>
-                  <el-dropdown-item aria-label="重命名当前模板" @click="renameEmailTemplate">
+                  <el-dropdown-item
+                    aria-label="另存为新模板"
+                    :disabled="!emailTemplate.trim()"
+                    @click="saveEmailTemplateAs"
+                  >
+                    另存为
+                  </el-dropdown-item>
+                  <el-dropdown-item
+                    aria-label="重命名当前模板"
+                    :disabled="!activeCustomEmailTemplate"
+                    @click="renameEmailTemplate"
+                  >
                     重命名
                   </el-dropdown-item>
-                  <el-dropdown-item aria-label="删除当前模板" @click="deleteEmailTemplate">
+                  <el-dropdown-item
+                    aria-label="删除当前模板"
+                    :disabled="!activeCustomEmailTemplate"
+                    @click="deleteEmailTemplate"
+                  >
                     删除
                   </el-dropdown-item>
                 </el-dropdown-menu>
@@ -166,68 +170,69 @@
             <el-icon><CircleCheck /></el-icon>
             邮件字段已填写完整，可复制正文
           </div>
-        </div>
-      </div>
-    </section>
 
-    <section class="assistant-section word-section" aria-labelledby="word-section-title">
-      <div class="section-heading">
-        <div>
-          <span class="section-index">02</span>
-          <h3 id="word-section-title">Word 测试报告</h3>
+          <section class="word-block" aria-labelledby="word-section-title">
+            <div class="word-block-heading">
+              <h4 id="word-section-title">Word 测试报告</h4>
+              <span v-if="templatePath" class="section-status">已检查</span>
+            </div>
+            <div class="word-toolbar">
+              <el-input
+                :model-value="templatePath"
+                readonly
+                class="template-path"
+                placeholder="选择含有 &#123;&#123;占位符&#125;&#125; 的 .docx 文件"
+                :title="templatePath || undefined"
+              >
+                <template #append>
+                  <el-button :icon="Refresh" :loading="inspecting" @click="chooseTemplate">
+                    {{ templatePath ? "更换" : "选择" }}
+                  </el-button>
+                </template>
+              </el-input>
+              <el-button
+                type="primary"
+                :icon="DocumentAdd"
+                :loading="generating"
+                :disabled="!canGenerateDocument"
+                @click="generateDocument"
+              >
+                生成 Word 测试报告
+              </el-button>
+            </div>
+            <div v-if="wordPlaceholders.length > 0" class="placeholder-summary">
+              <span class="summary-label">已识别字段</span>
+              <el-tag v-for="name in wordPlaceholders" :key="name" size="small" effect="plain">
+                {{ name }}
+              </el-tag>
+            </div>
+            <template v-if="templatePath">
+              <div v-if="missingSystemName" class="validation-message" role="alert">
+                生成前请在参数中填写系统名
+              </div>
+              <div v-else-if="missingWordSalutation" class="validation-message" role="alert">
+                生成前请在参数中填写称呼
+              </div>
+              <div
+                v-else-if="missingWordPlaceholders.length > 0"
+                class="validation-message"
+                role="alert"
+              >
+                生成前请填写：{{ missingWordPlaceholders.join("、") }}
+              </div>
+            </template>
+            <div v-if="outputPath" class="output-result" role="status">
+              <div class="output-copy">
+                <el-icon><CircleCheck /></el-icon>
+                <div>
+                  <strong>已生成测试报告</strong>
+                  <span :title="outputPath">{{ outputPath }}</span>
+                </div>
+              </div>
+              <el-button :icon="FolderOpened" @click="revealOutput">打开所在位置</el-button>
+            </div>
+          </section>
         </div>
-        <span v-if="templatePath" class="section-status">已检查</span>
-      </div>
-      <div class="word-toolbar">
-        <el-input
-          :model-value="templatePath"
-          readonly
-          class="template-path"
-          placeholder="选择含有 &#123;&#123;占位符&#125;&#125; 的 .docx 文件"
-          :title="templatePath || undefined"
-        >
-          <template #append>
-            <el-button :icon="Refresh" :loading="inspecting" @click="chooseTemplate">
-              {{ templatePath ? "更换" : "选择" }}
-            </el-button>
-          </template>
-        </el-input>
-        <el-button
-          type="primary"
-          :icon="DocumentAdd"
-          :loading="generating"
-          :disabled="!canGenerateDocument"
-          @click="generateDocument"
-        >
-          生成 Word 测试报告
-        </el-button>
-      </div>
-      <div v-if="wordPlaceholders.length > 0" class="placeholder-summary">
-        <span class="summary-label">已识别字段</span>
-        <el-tag v-for="name in wordPlaceholders" :key="name" size="small" effect="plain">
-          {{ name }}
-        </el-tag>
-      </div>
-      <template v-if="templatePath">
-        <div v-if="missingSystemName" class="validation-message" role="alert">
-          生成前请在上方参数中填写系统名
-        </div>
-        <div v-else-if="missingWordSalutation" class="validation-message" role="alert">
-          生成前请在上方参数中填写称呼
-        </div>
-        <div v-else-if="missingWordPlaceholders.length > 0" class="validation-message" role="alert">
-          生成前请填写：{{ missingWordPlaceholders.join("、") }}
-        </div>
-      </template>
-      <div v-if="outputPath" class="output-result" role="status">
-        <div class="output-copy">
-          <el-icon><CircleCheck /></el-icon>
-          <div>
-            <strong>已生成测试报告</strong>
-            <span :title="outputPath">{{ outputPath }}</span>
-          </div>
-        </div>
-        <el-button :icon="FolderOpened" @click="revealOutput">打开所在位置</el-button>
       </div>
     </section>
   </section>
@@ -245,7 +250,6 @@ import {
   DocumentCopy,
   FolderOpened,
   MoreFilled,
-  Plus,
   Refresh,
 } from "@element-plus/icons-vue";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -838,11 +842,11 @@ async function copyEmailTitle() {
 
 async function generateDocument() {
   if (missingSystemName.value) {
-    errorMessage.value = "生成测试报告失败：请先在上方参数中填写系统名";
+    errorMessage.value = "生成测试报告失败：请先在参数中填写系统名";
     return;
   }
   if (missingWordSalutation.value) {
-    errorMessage.value = "生成测试报告失败：请先在上方参数中填写称呼";
+    errorMessage.value = "生成测试报告失败：请先在参数中填写称呼";
     return;
   }
   if (missingWordPlaceholders.value.length > 0) {
@@ -893,13 +897,6 @@ async function revealOutput() {
   display: flex;
   align-items: center;
   min-width: 0;
-}
-
-.section-index {
-  color: var(--el-color-primary);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
 }
 
 .assistant-section {
@@ -1180,13 +1177,38 @@ async function revealOutput() {
 
 .word-toolbar {
   display: flex;
-  align-items: center;
+  align-items: stretch;
+  flex-direction: column;
   gap: 8px;
   min-width: 0;
 }
 
 .word-toolbar > .el-button {
-  flex: 0 0 auto;
+  width: 100%;
+}
+
+.word-block {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--lc-border);
+}
+
+.word-block-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.word-block-heading h4 {
+  margin: 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .output-result > .el-button {
@@ -1251,15 +1273,6 @@ async function revealOutput() {
 }
 
 @media (max-width: 760px) {
-  .word-toolbar {
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .word-toolbar > .el-button {
-    width: 100%;
-  }
-
   .output-result {
     align-items: stretch;
     flex-direction: column;
