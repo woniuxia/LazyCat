@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { invokeToolByChannel } from "../../bridge/tauri";
+import { notifyTodoChanged } from "../../bridge/todo-events";
 import { createSearchField } from "../../utils/fuzzy-match";
 import { registerProvider } from "../registry";
 import type {
@@ -111,6 +112,7 @@ function buildActions() {
 async function markDone(todoId: number): Promise<SpotlightExecuteResult> {
   try {
     await invokeToolByChannel("tool:todo:item-change-status", { id: todoId, status: "done" });
+    await notifyTodoChanged("status");
     return {
       refreshProvider: true,
       toast: { message: "已标记完成", type: "success" },
@@ -137,6 +139,7 @@ export async function createTodoDraft(text: string): Promise<SpotlightExecuteRes
   if (!title) return { errorMessage: "请输入要新建的任务标题" };
   try {
     await invokeToolByChannel("tool:todo:item-create", { title });
+    await notifyTodoChanged("create");
     return {
       closeSpotlight: true,
       toast: { message: `已创建：${title}`, type: "success" },

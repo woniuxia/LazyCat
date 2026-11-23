@@ -15,6 +15,7 @@ import { ref, onMounted, onBeforeUnmount } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { invokeToolByChannel } from "../bridge/tauri";
+import { notifyTodoChanged } from "../bridge/todo-events";
 import { APP_EVENTS } from "../bridge/events";
 
 const title = ref("");
@@ -55,6 +56,7 @@ async function onKeydown(e: KeyboardEvent) {
         title: text,
         reminderPresets: ["none"],
       });
+      await notifyTodoChanged("create");
       title.value = "";
       await closeWindow();
     } catch (err) {

@@ -449,6 +449,7 @@ import {
 } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { invokeToolByChannel } from "../../bridge/tauri";
+import { listenTodoChanged } from "../../bridge/todo-events";
 import { APP_EVENTS } from "../../bridge/events";
 import {
   useClipboardSuggestion,
@@ -533,6 +534,7 @@ const todoContextMenu = reactive({
   itemId: null as number | null,
 });
 let reminderUnlisten: UnlistenFn | null = null;
+let todoChangedUnlisten: UnlistenFn | null = null;
 const { watchPendingToolInput } = useClipboardSuggestion();
 const { openTab } = useTabs();
 const { consumeFocus: consumeTodoFocus } = useTodoNavigation();
@@ -1087,12 +1089,23 @@ onMounted(async () => {
   } catch {
     reminderUnlisten = null;
   }
+  try {
+    todoChangedUnlisten = await listenTodoChanged(() => {
+      void loadItems().catch((error) => {
+        console.error("[Todo] 跨窗口变更后刷新任务列表失败:", error);
+      });
+    });
+  } catch {
+    todoChangedUnlisten = null;
+  }
 });
 
 onBeforeUnmount(() => {
   closeTodoContextMenu();
   reminderUnlisten?.();
   reminderUnlisten = null;
+  todoChangedUnlisten?.();
+  todoChangedUnlisten = null;
   if (quickAddHighlightTimer) {
     clearTimeout(quickAddHighlightTimer);
     quickAddHighlightTimer = null;
