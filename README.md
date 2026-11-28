@@ -5,7 +5,7 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D4.svg)
 ![Stack](https://img.shields.io/badge/stack-Tauri%202%20%2B%20Vue%203-42b883.svg)
 
-> 面向开发者的离线效率工作台 -- 48 个工具，配套 Spotlight 全局搜索、富文本笔记，开箱即用、数据不出机。
+> 面向开发者的离线效率工作台 -- 54 个工具，配套 Spotlight 全局搜索、富文本笔记，开箱即用、数据不出机。
 
 ## 为什么是 Lazycat
 
@@ -77,7 +77,7 @@ Todo 描述基于 TipTap，支持图片粘贴、附件引用、文件路径标�
 | 文本对比   | 双栏文本差异对比                  |
 | Markdown   | Markdown 编辑与实时预览           |
 
-### 更多工具（7）
+### 更多工具（3）
 
 | 工具     | 说明                   |
 | -------- | ---------------------- |
@@ -125,7 +125,7 @@ Todo 描述基于 TipTap，支持图片粘贴、附件引用、文件路径标�
 | 配置互转       | Properties/YAML/TOML/.env 格式互转     |
 | SQL 转实体类   | CREATE TABLE 转 Java/TS/Go/Python 实体 |
 
-### 网络与系统（10）
+### 网络与系统（9）
 
 | 工具         | 说明                         |
 | ------------ | ---------------------------- |

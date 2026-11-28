@@ -9,10 +9,12 @@
 ## 改动范围（探查基线，2026-11-28 快照，以实际代码为准）
 
 前端删除：
+
 - `apps/desktop/src/components/InboxPanel.vue`（2301 行）
 - `apps/desktop/src/types/inbox.ts`
 
 前端编辑：
+
 - `composables/toolCatalog.ts`：「更多工具」组删 `inbox` 项（名称「收纳箱」）
 - `tool-registry.ts`：删 `inbox` 注册
 - `types/index.ts`：删 inbox 类型 re-export
@@ -25,9 +27,11 @@
 - `utils/navigation-handoff.ts` 及其测试：删对应分支
 
 Rust 删除：
+
 - `apps/desktop/src-tauri/src/tools/inbox.rs`（1942 行，含 `ACTIONS` 白名单与保留策略常量）
 
 Rust 编辑：
+
 - `tools/mod.rs`：删 `pub mod inbox`、dispatch 分支、`supported_actions()` 条目
 - `main.rs`：删 `suppress_clipboard_capture` command 注册
 - `background.rs`：删该 Tauri command 与 `tools::inbox::process_clipboard_change` 调用；**保留** `EVENT_CLIPBOARD_CHANGED` 序号广播与线程本身
@@ -37,9 +41,11 @@ Rust 编辑：
 - `tools/contract_tests.rs`：删 `"inbox"` 域，补 `system` 域新通道对账
 
 e2e：
+
 - `apps/desktop/e2e/task-workspace.spec.ts`：删对 `inbox_capture_consent_ack` 的断言
 
 不改：
+
 - `inbox_*` 5 个设置键、`menu_visibility` / `favorites` / `tool_search_meta_v1` 中的 `inbox` 残留、`usage_daily` 中 `inbox` 计数
 - 数据表结构与 `<data_dir>/inbox-assets/**` 磁盘内容
 
@@ -65,3 +71,9 @@ e2e：
 **顺带处理**：`ReferenceCard.contract.test.ts` 断言组件必须调 `suppressClipboardCapture`，该能力已不存在，删掉该断言（其余契约断言保留）；`navigation-handoff.test.ts` 用例名中"不会被当成 inbox"的措辞同步为"unknown sources"；`clipboard.rs` 中描述 Inbox 回采抑制的注释同步改写。
 
 **验证（均实际运行）**：`pnpm typecheck` 两包通过；`build:web` 成功并再生 `components.d.ts`（“InboxPanel”行消失）；`pnpm test` 1408→1409 passed / 3 failed（已对照 01 的基线结论，均为既有锉动）；`cargo test` 1014 passed / 4 failed（正好是 01 的 4 个已知失败减去 inbox.rs 自带的 4 个用例）；`cargo check --tests` 仅 2 条既有警告（`release_package_log_follow.rs` 未用代码，与本次无关）；`git diff --check` 干净。
+
+### 2026-11-28 收尾补记（33283a1 之后）
+
+当时标为「未达成」的两项现已完成：`cargo test` 在 `33283a1` 修复时间炸弹夹具后为 **908 passed / 0 failed / 3 ignored**；`pnpm test:e2e` 已真跑，**8/8 通过**（playwright 用 `vite preview` + mock IPC，不需要 Tauri 实机，此前「需 Tauri 实机环境」的说法不准确）。4 个 cargo 失败的根因是 `MAX_AGE_DAYS = 90` 清理逻辑撞上写死的 2026-08 夹具，不是「临时目录类」。
+
+另有 3 处用户可见文案在验收时漏掉：英文 `inbox` 零命中但中文「来自收纳箱」仍残留在 `TodoPanel.vue` 与 `VaultPanel.vue` 的标题兜底，已改为中立的「新任务」/「新条目」。

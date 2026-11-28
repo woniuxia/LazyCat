@@ -543,7 +543,7 @@ function deriveTodoTitleFromText(text: string): string {
     .split("\n")
     .map((line) => line.trim())
     .filter(Boolean);
-  if (lines.length === 0) return "来自收纳箱";
+  if (lines.length === 0) return "新任务";
   const firstLine = lines[0];
   return firstLine.length > 80 ? `${firstLine.slice(0, 80)}...` : firstLine;
 }
@@ -567,7 +567,7 @@ function buildTodoDraftFromPendingInput(input: PendingToolInput): {
   }
 
   if (!text) {
-    const fallbackTitle = (input.label || "").trim() || "来自收纳箱";
+    const fallbackTitle = (input.label || "").trim() || "新任务";
     return { title: fallbackTitle, description: "" };
   }
 

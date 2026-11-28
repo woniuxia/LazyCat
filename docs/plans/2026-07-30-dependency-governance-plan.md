@@ -443,7 +443,7 @@ Cargo 清单显式启用了 Tauri `devtools`，源码无打开/关闭调用。�
 
 #### 执行记录（2026-07-31）
 
-- 维护结论：现有 872 个 MDN JavaScript 离线页面、约 72.34 MiB 资源由该脚本生成，`docs/experience/manuals-and-resources.md` 仍保留基于 Puppeteer 和系统 Edge 的抓取方案，因此脚本不是明确废弃项。经用户确认按继续维护处理。
+- 维护结论：现有 872 个 MDN JavaScript 离线页面、约 72.34 MiB 资源由该脚本生成，当时的经验文件 `docs/experience/manuals-and-resources.md`（现名 `resources.md`）保留过基于 Puppeteer 和系统 Edge 的抓取方案，因此脚本当时不是明确废弃项。经用户确认按继续维护处理。**该结论已于 2026-11-28 失效**：离线手册与抓取链路整体移除，见 `../adr/0014-remove-action-center-inbox-manuals.md`。
 - 清单与脚本：根清单新增 `manuals:sync:mdn-js` 入口和精确版本的开发依赖 `puppeteer-core 25.4.0`；脚本改为标准 ESM 包导入并直接调用 `puppeteer.launch`，继续使用既有系统 Edge 路径，不引入完整 `puppeteer` 或浏览器下载。
 - 依赖图变化：锁文件新增 Puppeteer Core 工具链共 23 个包；`pnpm why puppeteer-core` 确认唯一入口为根 devDependency `25.4.0`，没有完整 `puppeteer` 包和 Chrome postinstall 下载链。
 - 定向验证：`node --check scripts/scrape-mdn-js.mjs` 通过；ESM 导入及 `launch` API 检查通过；`C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe` 存在；Rust MDN 注册测试通过（1 passed）；旧的硬编码 Puppeteer 导入残留检查无命中。

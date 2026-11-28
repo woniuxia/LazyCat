@@ -775,7 +775,7 @@ function buildVaultSeedFromPendingInput(input: PendingToolInput): VaultEntrySeed
     explicitDraft?.title?.trim() ||
     (input.label || "").trim() ||
     firstNonEmptyLine(text) ||
-    "来自收纳箱";
+    "新条目";
   const notes =
     explicitNotes && explicitNotes === text
       ? explicitNotes

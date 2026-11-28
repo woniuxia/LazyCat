@@ -2,7 +2,7 @@
 
 适用范围：上线包命令编排、互斥打包类型、并行目标、构建/归档事务、SSH/SFTP 上传、目录配置、覆盖和终态反馈。
 
-关键词：`release_package`、`environment`、`archive`、`runtime`、`dispatch`、`parallel`、`SSH`、`SFTP`、`notification`
+关键词：`release_package`、`environment`、`archive`、`runtime`、`parallel`、`SSH`、`SFTP`、`notification`
 
 ## 目录
 
@@ -26,7 +26,7 @@
 
 ## 固定环境使用稳定环境 ID
 
-同一上线包项目只保存一份项目名和前后端工程目录，测试、生产环境分别保存构建与交付配置。环境表使用自增 ID 作为 IPC、运行、令牌和动作绑定的稳定引用，同时以 `(project_id, environment)` 唯一约束保留业务语义。
+同一上线包项目只保存一份项目名和前后端工程目录，测试、生产环境分别保存构建与交付配置。环境表使用自增 ID 作为 IPC、运行、令牌和日志的稳定引用，同时以 `(project_id, environment)` 唯一约束保留业务语义。
 
 运行入口只接收环境 ID，后端加载环境及所属项目形成不可变快照。日志、状态、通知、上传预检和重试令牌都携带或绑定环境身份，不能依赖前端当前选择，也不能跨环境复用。测试环境默认且不得继承生产配置；生产启动必须经过显式确认。
 

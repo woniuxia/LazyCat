@@ -9,6 +9,7 @@
 ## 改动范围（探查基线，2026-11-28 快照，以实际代码为准）
 
 前端删除：
+
 - `components/ActionCenterPanel.vue` 与 `ActionCenterPanel.test.ts`
 - `components/action-center/`（`ActionCombinationEditor.vue` / `ActionCombinationList.vue` / `ActionRunHistory.vue`）
 - `composables/useActionCombinations.ts`(+test)、`useActionCenterNavigation.ts`(+test)、`useActionDispatchIntent.ts`(+test)、`useTodoActionBinding.ts`(+test)
@@ -18,6 +19,7 @@
 - 任务清单绑定相关测试文件（如 `components/todo/TodoActionBinding.test.ts`）
 
 前端编辑：
+
 - `composables/toolCatalog.ts`：删 `action-center` 项（+ 其测试中相关断言）
 - `tool-registry.ts`：删注册
 - `types/index.ts`：删 action-center 类型 re-export
@@ -32,9 +34,11 @@
 - `spotlight/types.ts`：provider id 联合类型删 `"action-center"`；`SpotlightPanel.vue`、`components/settings/SpotlightSettings.vue`：删对应 provider import
 
 Rust 删除：
+
 - `apps/desktop/src-tauri/src/tools/action_center/` 整目录（`mod.rs` / `atomic_actions.rs` / `bindings.rs` / `combination_executor.rs` / `combination_runs.rs` / `combinations.rs` / `definitions.rs` / `dispatches.rs`，约 7416 行）
 
 Rust 编辑：
+
 - `tools/mod.rs`：删 `pub mod action_center`、dispatch 分支、`supported_actions()` 条目
 - `tools/contract_tests.rs`：`DOMAINS` 删 `"action_center"` 及其 channel 断言
 - `events.rs`：删动作中心事件常量与 `ALL` 数组条目
@@ -46,6 +50,7 @@ Rust 编辑：
 - `tools/release_package.rs`：删仅为动作中心服务的 `list_action_target_rows`
 
 不改（重要）：
+
 - `action_bindings` / `action_dispatches` / `action_combinations` / `action_combination_steps` / `action_combination_runs` / `action_combination_run_steps` 表结构与全部历史行
 - `release_package.rs` 中带 `table_exists` 守卫的旧库迁移分支与其测试
 - `usage_daily` 里 `action-combination` 行、Spotlight 配置里已失效的 `action-center` provider 项（读配置时被白名单过滤）
@@ -78,3 +83,7 @@ Rust 编辑：
 **测试文件处理**：删除动作中心专属用例共 13 个（`GlobalNotificationPopup` 3、`ReleasePackagePanel` 6、`toolCatalog` 1、`useTodoItem` 1 个文件、`useNavigationHandoff` 与 `navigation-handoff` 改为仅验证热点导航），并同步修正 `ReleasePackagePanel.test.ts` 中以 `applyActionDispatchIntent` 为 slice 边界的写法（改为 `retryUploadTargets`）；运行期间 `pnpm test` 从 10 个失败收敛到 **121 文件 / 1328 用例全绿**。
 
 **验证（均实际运行）**：`pnpm typecheck` 两包通过；`build:web` 成功并再生 `components.d.ts`（`ActionCenterPanel`/`ActionCombination*`/`ActionRunHistory` 条目全部消失）；`pnpm test` 全绿；`cargo test` 904 passed / 4 failed（仅剩已用 stash 在 HEAD 复现过的 `release_package_log` 临时目录问题，1014→904 的差额是被移除域自带的用例）；`cargo check --tests` 仅剩 `release_package_log_follow.rs` 的 2 条既有警告；`git diff --check` 干净。
+
+### 2026-11-28 收尾补记（33283a1 之后）
+
+当时标为「未达成」的 `cargo test` 4 个失败已由 `33283a1` 修复（根因是 `MAX_AGE_DAYS = 90` 清理逻辑撞上写死的 2026-08 夹具，不是「临时目录类」），HEAD 全量为 **908 passed / 0 failed / 3 ignored**。其余验证维持全绿：`pnpm test` 121/1328、`pnpm test:e2e` 8/8、`pnpm typecheck`、`build:web`、`git diff --check`。
