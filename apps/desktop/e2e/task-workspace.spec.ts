@@ -63,7 +63,7 @@ async function installTaskBridge(page: Page) {
     let followUpItems = [followUpItem];
     function toolData(request: { domain?: string; action?: string }) {
       const key = `${request.domain}:${request.action}`;
-      if (key === "settings:get_all") return { inbox_capture_consent_ack: "true" };
+      if (key === "settings:get_all") return {};
       if (key === "settings:is_autostart_enabled") return { enabled: false };
       if (key === "todo:type_list") return { items: [] };
       if (key === "todo:assignee_list")

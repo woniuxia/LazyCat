@@ -99,7 +99,6 @@ declare module 'vue' {
     HttpStatusPanel: typeof import('./src/components/HttpStatusPanel.vue')['default']
     HttpStatusTable: typeof import('./src/components/HttpStatusTable.vue')['default']
     ImagePanel: typeof import('./src/components/ImagePanel.vue')['default']
-    InboxPanel: typeof import('./src/components/InboxPanel.vue')['default']
     JavaBeanJsPanel: typeof import('./src/components/JavaBeanJsPanel.vue')['default']
     JsonArrayFilterPanel: typeof import('./src/components/JsonArrayFilterPanel.vue')['default']
     JsonProcessPanel: typeof import('./src/components/JsonProcessPanel.vue')['default']

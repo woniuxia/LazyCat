@@ -516,7 +516,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from "vue";
 import { ElMessageBox, ElMessage } from "element-plus";
 import { Setting } from "@element-plus/icons-vue";
 import { listen } from "@tauri-apps/api/event";
-import { invokeToolByChannel, suppressClipboardCapture } from "../bridge/tauri";
+import { invokeToolByChannel } from "../bridge/tauri";
 import {
   useClipboardSuggestion,
   type PendingToolInput,
@@ -1257,7 +1257,6 @@ function onCreateEntry(seed?: VaultEntrySeed | null) {
 }
 
 async function writeVaultClipboard(value: string) {
-  await suppressClipboardCapture(value);
   await navigator.clipboard.writeText(value);
 }
 

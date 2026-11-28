@@ -470,51 +470,6 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
         );
         CREATE INDEX IF NOT EXISTS idx_todo_reminder_events_unread
             ON todo_reminder_events(is_read, fire_at DESC, id DESC);
-
-        CREATE TABLE IF NOT EXISTS inbox_items (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            bucket TEXT NOT NULL CHECK(bucket IN ('history', 'inbox', 'archived')),
-            item_type TEXT NOT NULL,
-            storage_kind TEXT NOT NULL CHECK(storage_kind IN ('inline', 'external', 'metadata_only')),
-            title TEXT NOT NULL DEFAULT '',
-            preview TEXT NOT NULL DEFAULT '',
-            search_text TEXT NOT NULL DEFAULT '',
-            payload_ref TEXT,
-            byte_size INTEGER NOT NULL DEFAULT 0,
-            content_hash TEXT NOT NULL,
-            captured_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            seen_count INTEGER NOT NULL DEFAULT 1,
-            note TEXT NOT NULL DEFAULT '',
-            starred INTEGER NOT NULL DEFAULT 0,
-            meta_json TEXT
-        );
-        CREATE INDEX IF NOT EXISTS idx_inbox_items_bucket_last_seen
-            ON inbox_items(bucket, last_seen_at DESC, id DESC);
-        CREATE INDEX IF NOT EXISTS idx_inbox_items_hash_type
-            ON inbox_items(content_hash, item_type);
-        CREATE INDEX IF NOT EXISTS idx_inbox_items_type
-            ON inbox_items(item_type);
-
-        CREATE TABLE IF NOT EXISTS inbox_file_refs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            inbox_item_id INTEGER NOT NULL,
-            file_path TEXT NOT NULL,
-            file_name TEXT NOT NULL,
-            file_size INTEGER,
-            modified_at TEXT,
-            FOREIGN KEY (inbox_item_id) REFERENCES inbox_items(id) ON DELETE CASCADE
-        );
-        CREATE INDEX IF NOT EXISTS idx_inbox_file_refs_item
-            ON inbox_file_refs(inbox_item_id);
-
-        CREATE TABLE IF NOT EXISTS inbox_asset_refs (
-            content_hash TEXT PRIMARY KEY,
-            file_path TEXT NOT NULL,
-            ref_count INTEGER NOT NULL DEFAULT 1,
-            byte_size INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
         ",
     )
     .map_err(|e| format!("initialize schema failed: {e}"))?;
@@ -550,50 +505,16 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("initialize attachments failed: {e}"))?;
 
-    let fts_result = conn.execute_batch(
+    // snippets 全文索引：fts5 不可用时跳过，不影响其余工具启动
+    let _ = conn.execute_batch(
         "CREATE VIRTUAL TABLE IF NOT EXISTS snippet_fts USING fts5(
             entry_id UNINDEXED,
             title,
             description,
             tags_text,
             code_text
-        );
-
-        CREATE VIRTUAL TABLE IF NOT EXISTS inbox_fts USING fts5(
-            title,
-            preview,
-            note,
-            search_text,
-            content='inbox_items',
-            content_rowid='id',
-            tokenize='unicode61 remove_diacritics 2'
-        );
-
-        CREATE TRIGGER IF NOT EXISTS inbox_fts_insert AFTER INSERT ON inbox_items BEGIN
-            INSERT INTO inbox_fts(rowid, title, preview, note, search_text)
-            VALUES (new.id, new.title, new.preview, new.note, new.search_text);
-        END;
-
-        CREATE TRIGGER IF NOT EXISTS inbox_fts_update AFTER UPDATE ON inbox_items BEGIN
-            INSERT INTO inbox_fts(inbox_fts, rowid, title, preview, note, search_text)
-            VALUES('delete', old.id, old.title, old.preview, old.note, old.search_text);
-            INSERT INTO inbox_fts(rowid, title, preview, note, search_text)
-            VALUES(new.id, new.title, new.preview, new.note, new.search_text);
-        END;
-
-        CREATE TRIGGER IF NOT EXISTS inbox_fts_delete AFTER DELETE ON inbox_items BEGIN
-            INSERT INTO inbox_fts(inbox_fts, rowid, title, preview, note, search_text)
-            VALUES('delete', old.id, old.title, old.preview, old.note, old.search_text);
-        END;",
+        );",
     );
-    if fts_result.is_err() {
-        let _ = conn.execute_batch(
-            "DROP TRIGGER IF EXISTS inbox_fts_insert;
-             DROP TRIGGER IF EXISTS inbox_fts_update;
-             DROP TRIGGER IF EXISTS inbox_fts_delete;
-             DROP TABLE IF EXISTS inbox_fts;",
-        );
-    }
 
     for (name, color, sort_order) in [
         ("待报事项", "#409eff", 10_i64),

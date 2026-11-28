@@ -163,8 +163,7 @@ fn image_copy(payload: &Value) -> Result<Value, String> {
     if !path.is_file() {
         return Err("图片路径必须是文件".into());
     }
-    let clipboard_png = crate::clipboard::copy_image_file(&path)?;
-    crate::tools::inbox::suppress_clipboard_image(&clipboard_png)?;
+    crate::clipboard::copy_image_file(&path)?;
     Ok(json!({ "ok": true }))
 }
 

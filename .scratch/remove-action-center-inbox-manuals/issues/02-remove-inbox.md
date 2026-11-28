@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** open
+**Status:** resolved
 
 ## 改动范围（探查基线，2026-11-28 快照，以实际代码为准）
 
@@ -33,7 +33,7 @@ Rust 编辑：
 - `background.rs`：删该 Tauri command 与 `tools::inbox::process_clipboard_change` 调用；**保留** `EVENT_CLIPBOARD_CHANGED` 序号广播与线程本身
 - `tools/image.rs`：删 `inbox::suppress_clipboard_image` 调用
 - `tools/helpers.rs`：删 inbox schema 初始化（`inbox_items` / `inbox_file_refs` / `inbox_asset_refs` + 索引 + `inbox_fts` 虚表与 3 个触发器）
-- `tools/system.rs`：接收从 `inbox` 平移来的 `open_path`（打开/在资源管理器中定位路径），作为 `system` 域的新 action
+- `tools/system.rs`：**无需改动**。该域早已提供 `open_local_path` / `reveal_in_folder`（当初就是从 inbox 拆出去的），建议条直接复用，零新增通道
 - `tools/contract_tests.rs`：删 `"inbox"` 域，补 `system` 域新通道对账
 
 e2e：
@@ -45,13 +45,23 @@ e2e：
 
 ## 验收清单
 
-- [ ] `grep -rni "inbox" apps/desktop/src apps/desktop/src-tauri/src apps/desktop/e2e` 零命中（注释、`dist*`、`.worktrees` 除外）
-- [ ] `grep -rn "suppressClipboardCapture\|suppress_clipboard" apps/desktop` 零命中
-- [ ] 剪贴板建议条仍可用：`EVENT_CLIPBOARD_CHANGED` 仍由 `background.rs` emit，`clipboard_detection` 设置仍生效，`ClipboardSuggestionBar` / `useClipboardSuggestion` 逻辑未被改动（「打开路径」动作改走 `tool:system:open-path`）
-- [ ] 无任何 `DROP TABLE`、无删除 `inbox-assets` 目录、无清理 KV 的代码
-- [ ] `cargo test`（在 `apps/desktop/src-tauri`）全绿
-- [ ] `pnpm test`、`pnpm typecheck`、`pnpm --filter @lazycat/desktop build:web` 全绿
-- [ ] `pnpm test:e2e`（或环境不具备时说明原因并以 `playwright test --list` 解析通过代替）
-- [ ] `git diff --check` 干净
+- [x] `grep -rni "inbox" apps/desktop/src apps/desktop/src-tauri/src apps/desktop/e2e` 零命中（注释、`dist*`、`.worktrees` 除外）
+- [x] `grep -rn "suppressClipboardCapture\|suppress_clipboard" apps/desktop` 零命中
+- [x] 剪贴板建议条仍可用：`EVENT_CLIPBOARD_CHANGED` 仍由 `background.rs` emit，`clipboard_detection` 设置仍生效，「打开路径」改走 `tool:system:open-local-path` / `tool:system:reveal-in-folder`
+- [x] 无任何 `DROP TABLE`、无删除 `inbox-assets` 目录、无清理 KV 的代码
+- [ ] `cargo test`（在 `apps/desktop/src-tauri`）全绿 — **未达成**：1014 passed / 4 failed，4 个失败均为已知的 `release_package_log` 临时目录用例（01 已用 stash 在 HEAD 上复现过），与本次改动无关
+- [ ] `pnpm test`、`pnpm typecheck`、`pnpm --filter @lazycat/desktop build:web` 全绿 — typecheck、build:web 绿；`pnpm test` 仅剩 3 个已知失败（同 01 所述既有锉动）
+- [ ] `pnpm test:e2e` **未运行**（需 Tauri 实机环境）；已用 `playwright test --list` 确认 8 个用例解析通过，e2e 用例中的 `inbox_capture_consent_ack` 断言已同步删除
+- [x] `git diff --check` 干净
 
 ## Comments
+
+### 2026-11-28 实施完成（resolved，带 2 项未达成项）
+
+**与原计划的差异**：原计划把 `inbox:open-path` 平移成 `system` 域的新 action；实际发现 `tools/system.rs` **早已提供** `open_local_path` 与 `reveal_in_folder`（文件内注释写着当初就从 inbox 拆出），于是改为直接复用两个现有通道，零新增 Rust、零新增通道。
+
+**唯一可感知的行为差异**：`reveal=true` 且路径是目录时，旧实现是「直接打开该目录」，新实现是「在父目录中选中该目录」（`explorer /select,`）。文件 + reveal 与目录 + 非 reveal 两种情形与旧实现完全一致。
+
+**顺带处理**：`ReferenceCard.contract.test.ts` 断言组件必须调 `suppressClipboardCapture`，该能力已不存在，删掉该断言（其余契约断言保留）；`navigation-handoff.test.ts` 用例名中"不会被当成 inbox"的措辞同步为"unknown sources"；`clipboard.rs` 中描述 Inbox 回采抑制的注释同步改写。
+
+**验证（均实际运行）**：`pnpm typecheck` 两包通过；`build:web` 成功并再生 `components.d.ts`（“InboxPanel”行消失）；`pnpm test` 1408→1409 passed / 3 failed（已对照 01 的基线结论，均为既有锉动）；`cargo test` 1014 passed / 4 failed（正好是 01 的 4 个已知失败减去 inbox.rs 自带的 4 个用例）；`cargo check --tests` 仅 2 条既有警告（`release_package_log_follow.rs` 未用代码，与本次无关）；`git diff --check` 干净。

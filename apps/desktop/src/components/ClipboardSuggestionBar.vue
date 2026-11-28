@@ -154,10 +154,10 @@ async function onAction(action: ClipboardAction) {
   }
 
   try {
-    await invokeToolByChannel("tool:inbox:open-path", {
-      path: action.path,
-      reveal: action.reveal,
-    });
+    await invokeToolByChannel(
+      action.reveal ? "tool:system:reveal-in-folder" : "tool:system:open-local-path",
+      { path: action.path },
+    );
     dismiss();
   } catch (error) {
     startAutoClose(autoCloseDuration);

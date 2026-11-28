@@ -100,18 +100,6 @@ export type {
   ActionCombinationRunUpdatedEvent,
 } from "./action-center";
 export type {
-  InboxItemType,
-  InboxStorageKind,
-  InboxBucket,
-  InboxFileRef,
-  InboxItemSummary,
-  InboxItemDetail,
-  InboxListQuery,
-  InboxFacetCounts,
-  InboxListResult,
-  InboxCaptureStatus,
-} from "./inbox";
-export type {
   DataDictionarySummary,
   DataDictionaryField,
   DataDictionaryImportPreview,

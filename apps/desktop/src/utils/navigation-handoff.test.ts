@@ -59,7 +59,7 @@ describe("navigation handoff", () => {
     });
   });
 
-  it("does not create focus for invalid ids or silently turn unknown sources into inbox", () => {
+  it("does not create focus for invalid ids or unknown sources", () => {
     expect(
       resolveHotkeyNavigation(
         hotkey({ target: "todo", itemId: "0", text: "x", source: "keyword" }),

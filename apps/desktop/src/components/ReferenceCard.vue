@@ -46,7 +46,7 @@ import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { APP_EVENTS } from "../bridge/events";
-import { referenceCardReady, suppressClipboardCapture } from "../bridge/tauri";
+import { referenceCardReady } from "../bridge/tauri";
 import type { ReferenceCardInitPayload } from "../types/reference-card";
 import { detectClipboardMonacoLanguage, MONACO_LANGUAGE_OPTIONS } from "../utils/monacoLanguages";
 import MonacoPane from "./MonacoPane.vue";
@@ -87,7 +87,6 @@ onBeforeUnmount(() => {
 
 async function copyAll() {
   try {
-    await suppressClipboardCapture(content.value);
     await navigator.clipboard.writeText(content.value);
     errorMessage.value = "";
   } catch (error) {

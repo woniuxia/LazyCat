@@ -48,8 +48,7 @@ impl Drop for ClipboardGuard {
 
 /// 把本地图片文件写入系统剪贴板图像格式（Windows: CF_DIB）。
 ///
-/// 返回写入图像的 PNG 快照字节，调用方据此登记一次性的 Inbox 回采抑制：
-/// 应用自身写回剪贴板不应在收纳箱里再生成一条重复记录。
+/// 返回写入图像的 PNG 快照字节，供需要时比对剪贴板内容使用。
 #[cfg(windows)]
 pub(crate) fn copy_image_file(path: &Path) -> Result<Vec<u8>, String> {
     use std::io::Cursor;

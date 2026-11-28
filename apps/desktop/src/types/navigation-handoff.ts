@@ -1,4 +1,4 @@
-export type PendingInputSource = "clipboard-suggestion" | "inbox";
+export type PendingInputSource = "clipboard-suggestion";
 
 export interface TodoPendingDraft {
   title?: string;

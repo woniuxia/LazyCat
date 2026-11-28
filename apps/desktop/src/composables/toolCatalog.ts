@@ -27,7 +27,6 @@ const SIDEBAR_ITEMS: SidebarItem[] = [
         { id: "browser-profiles", name: "浏览器身份", desc: "一键启动 Edge / Chrome 用户身份窗口" },
         { id: "todo", name: "任务清单", desc: "任务与周期事件管理" },
         { id: "follow-up", name: "关注事项", desc: "外部进展与复查计划" },
-        { id: "inbox", name: "收纳箱", desc: "后台剪贴板收件箱与历史整理" },
         { id: "release-package", name: "上线包打包", desc: "按项目构建前后端并归档上线产物" },
         { id: "action-center", name: "动作中心", desc: "组合并一键运行常用开发动作" },
         {

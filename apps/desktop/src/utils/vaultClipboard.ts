@@ -1,11 +1,8 @@
-import { suppressClipboardCapture } from "../bridge/tauri";
-
 const DEFAULT_CLEAR_MS = 30_000;
 
 let pendingClearTimer: ReturnType<typeof setTimeout> | null = null;
 
 export async function writeSecretToClipboard(value: string): Promise<void> {
-  await suppressClipboardCapture(value);
   await navigator.clipboard.writeText(value);
 }
 

@@ -138,9 +138,7 @@ function resolveFocusTarget(payload: HotkeyNavigatePayload): HotkeyFocusTarget |
 function resolvePendingInput(payload: HotkeyNavigatePayload): PendingToolInput | undefined {
   if (!payload.text || !payload.source) return undefined;
   const source: PendingInputSource | undefined =
-    payload.source === "clipboard-suggestion" || payload.source === "inbox"
-      ? payload.source
-      : undefined;
+    payload.source === "clipboard-suggestion" ? payload.source : undefined;
   if (!source) return undefined;
   return { toolId: payload.target, text: payload.text, source };
 }

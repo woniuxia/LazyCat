@@ -65,7 +65,7 @@
 import { computed, onMounted, onBeforeUnmount, ref, provide } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ElMessage, ElMessageBox } from "element-plus";
+import { ElMessage } from "element-plus";
 import { Close, Plus } from "@element-plus/icons-vue";
 import type { SidebarItem } from "./types";
 import { APP_EVENTS } from "./bridge/events";
@@ -344,43 +344,8 @@ async function handleHotkeyNavigate(intent: HotkeyNavigationIntent): Promise<voi
   onSelect(intent.focus?.kind === "follow-up" ? "follow-up" : intent.targetToolId);
 }
 
-async function ensureInboxCaptureConsent() {
-  if (getSetting("inbox_capture_consent_ack") === "true") return;
-  try {
-    await ElMessageBox.confirm(
-      "收纳箱会在应用运行期间记录最近复制的内容，用于历史流和后续整理。你可以随时在设置中关闭、暂停或限制隐藏时采集。是否启用？",
-      "启用收纳箱后台采集",
-      {
-        confirmButtonText: "启用",
-        cancelButtonText: "暂不启用",
-        type: "warning",
-        closeOnClickModal: false,
-        closeOnPressEscape: false,
-      },
-    );
-    setSetting("inbox_capture_consent_ack", "true");
-    setSetting("inbox_capture_enabled", "true");
-    if (getSetting("inbox_capture_when_hidden") === undefined) {
-      setSetting("inbox_capture_when_hidden", "true");
-    }
-    if (getSetting("inbox_history_retention_days") === undefined) {
-      setSetting("inbox_history_retention_days", "14");
-    }
-  } catch {
-    setSetting("inbox_capture_consent_ack", "true");
-    setSetting("inbox_capture_enabled", "false");
-    if (getSetting("inbox_capture_when_hidden") === undefined) {
-      setSetting("inbox_capture_when_hidden", "true");
-    }
-    if (getSetting("inbox_history_retention_days") === undefined) {
-      setSetting("inbox_history_retention_days", "14");
-    }
-  }
-}
-
 onMounted(async () => {
   await initSettings();
-  await ensureInboxCaptureConsent();
   await loadFavoritesFromStorage();
   restorePinnedTabs((id) => (isRealToolId(id) ? getToolName(id) : undefined));
   loadMenuVisibility();

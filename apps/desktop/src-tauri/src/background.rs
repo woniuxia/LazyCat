@@ -81,12 +81,6 @@ pub(crate) fn reminder_popup_dismiss(
     Ok(result)
 }
 
-#[tauri::command]
-pub(crate) fn suppress_clipboard_capture(content: String) -> Result<Value, String> {
-    tools::inbox::suppress_clipboard_capture(&content)?;
-    Ok(json!({ "ok": true }))
-}
-
 pub(crate) fn start_todo_scheduler(app: tauri::AppHandle) {
     std::thread::spawn(move || loop {
         match tools::todo::scheduler_tick() {
@@ -154,13 +148,6 @@ pub(crate) fn start_clipboard_monitor(app: tauri::AppHandle) {
                 continue;
             }
             last_seq = current_seq;
-
-            let window_visible = app
-                .get_webview_window("main")
-                .and_then(|window| window.is_visible().ok())
-                .unwrap_or(true);
-
-            let _ = tools::inbox::process_clipboard_change(window_visible);
 
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.emit(EVENT_CLIPBOARD_CHANGED, json!({ "sequence": current_seq }));

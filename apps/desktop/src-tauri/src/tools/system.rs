@@ -193,7 +193,7 @@ fn check_paths_exist(payload: &Value) -> Result<Value, String> {
 
 // ── Windows 剪贴板文件读取 ─────────────────────────────
 //
-// 参考 inbox.rs:1646 的既有实现，单独拆到 system 域以便前端统一调用。
+// 参考系统剪贴板 CF_HDROP 读取的既有实现，单独拆到 system 域以便前端统一调用。
 // 非 Windows 平台直接返回空数组，前端以 paths.length === 0 作为"无原始路径"信号。
 
 #[cfg(windows)]

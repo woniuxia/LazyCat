@@ -19,7 +19,6 @@ pub mod helpers;
 pub mod hosts;
 pub mod hotkey;
 pub mod image;
-pub mod inbox;
 pub mod jwt;
 pub mod launcher;
 pub mod maven;
@@ -101,7 +100,6 @@ fn dispatch_tool(domain: &str, action: &str, payload: &Value) -> Result<Value, S
         "todo" => todo::execute(action, payload),
         "usage" => usage::execute(action, payload),
         "maven" => maven::execute(action, payload),
-        "inbox" => inbox::execute(action, payload),
         "attachments" => attachments::execute(action, payload),
         "system" => system::execute(action, payload),
         _ => Err(format!("unsupported command: {domain}.{action}")),
@@ -150,7 +148,6 @@ pub fn supported_actions(domain: &str) -> Option<&'static [&'static str]> {
         "todo" => Some(todo::supported_actions()),
         "usage" => Some(usage::supported_actions()),
         "maven" => Some(maven::supported_actions()),
-        "inbox" => Some(inbox::supported_actions()),
         "attachments" => Some(attachments::supported_actions()),
         "system" => Some(system::supported_actions()),
         _ => None,

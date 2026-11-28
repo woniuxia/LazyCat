@@ -36,7 +36,6 @@ describe("ReferenceCard window wiring", () => {
   it("uses Monaco and keeps transient content out of persistence", () => {
     expect(component).toContain("<MonacoPane");
     expect(component).toContain("data-tauri-drag-region");
-    expect(component).toContain("suppressClipboardCapture(content.value)");
     expect(component).not.toContain("localStorage");
     expect(component).not.toContain("setSetting(");
   });

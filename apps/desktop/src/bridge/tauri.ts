@@ -57,10 +57,6 @@ export async function resumeAllShortcuts(): Promise<void> {
   await invoke("resume_all_shortcuts");
 }
 
-export async function suppressClipboardCapture(content: string): Promise<void> {
-  await invoke("suppress_clipboard_capture", { content });
-}
-
 export async function showReferenceCard(text: string): Promise<ReferenceCardShowResult> {
   return invoke<ReferenceCardShowResult>("reference_card_show", { text });
 }
@@ -455,18 +451,6 @@ const CHANNEL_MAP: Record<string, { domain: string; action: string }> = {
   "tool:usage:record-tool-open": { domain: "usage", action: "record_tool_open" },
   "tool:maven:locate": { domain: "maven", action: "locate" },
   "tool:maven:open-path": { domain: "maven", action: "open_path" },
-  "tool:inbox:list": { domain: "inbox", action: "list" },
-  "tool:inbox:get": { domain: "inbox", action: "get" },
-  "tool:inbox:search": { domain: "inbox", action: "search" },
-  "tool:inbox:promote": { domain: "inbox", action: "promote" },
-  "tool:inbox:update-meta": { domain: "inbox", action: "update_meta" },
-  "tool:inbox:archive": { domain: "inbox", action: "archive" },
-  "tool:inbox:delete": { domain: "inbox", action: "delete" },
-  "tool:inbox:cleanup": { domain: "inbox", action: "cleanup" },
-  "tool:inbox:capture-status": { domain: "inbox", action: "capture_status" },
-  "tool:inbox:capture-pause": { domain: "inbox", action: "capture_pause" },
-  "tool:inbox:open-path": { domain: "inbox", action: "open_path" },
-  "tool:inbox:copy-image": { domain: "inbox", action: "copy_image" },
   "tool:attachments:save": { domain: "attachments", action: "save" },
   "tool:attachments:save-from-path": { domain: "attachments", action: "save_from_path" },
   "tool:attachments:list": { domain: "attachments", action: "list" },
