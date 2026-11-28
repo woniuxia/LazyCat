@@ -1086,6 +1086,12 @@ mod tests {
         DateTime::parse_from_rfc3339(value).unwrap()
     }
 
+    /// 相对当前时间构造时刻：`reconcile` 会清掉早于 `MAX_AGE_DAYS` 的记录，
+    /// 因此夹具不能用写死的日期，否则整个模块会随日历一起过期。
+    fn recent(days_ago: i64) -> DateTime<FixedOffset> {
+        Local::now().fixed_offset() - ChronoDuration::days(days_ago)
+    }
+
     fn descriptor(run_id: &str, operation: &str) -> RunLogDescriptor {
         RunLogDescriptor::new(
             run_id,
@@ -1096,7 +1102,7 @@ mod tests {
             operation,
             None,
             None,
-            timestamp("2026-08-26T10:00:00+08:00"),
+            recent(1),
         )
     }
 
@@ -1244,9 +1250,10 @@ mod tests {
     #[test]
     fn retention_keeps_fifty_newest_records_and_preserves_unknown_content() {
         let root = tempdir().unwrap();
+        let base = recent(60);
         for index in 0..52 {
             let mut value = descriptor(&format!("run-{index:02}"), "local_archive");
-            value.started_at = timestamp("2026-07-01T10:00:00+08:00") + ChronoDuration::days(index);
+            value.started_at = base + ChronoDuration::days(index);
             RunLogWriter::create(root.path(), value)
                 .unwrap()
                 .finalize("succeeded")
@@ -1423,12 +1430,9 @@ mod tests {
     #[test]
     fn global_budget_removes_the_oldest_record_first() {
         let root = tempdir().unwrap();
-        for (run_id, started_at) in [
-            ("older", "2026-08-01T10:00:00+08:00"),
-            ("newer", "2026-08-02T10:00:00+08:00"),
-        ] {
+        for (run_id, days_ago) in [("older", 2), ("newer", 1)] {
             let mut value = descriptor(run_id, "local_archive");
-            value.started_at = timestamp(started_at);
+            value.started_at = recent(days_ago);
             let writer = RunLogWriter::create(root.path(), value).unwrap();
             writer.finalize("succeeded").unwrap();
             OpenOptions::new()
