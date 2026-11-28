@@ -22,7 +22,6 @@ pub mod image;
 pub mod inbox;
 pub mod jwt;
 pub mod launcher;
-pub mod manuals;
 pub mod maven;
 pub mod mybatis;
 pub mod network;
@@ -88,7 +87,6 @@ fn dispatch_tool(domain: &str, action: &str, payload: &Value) -> Result<Value, S
         "file_lock" => file_lock::execute(action, payload),
         "image" => image::execute(action, payload),
         "hosts" => hosts::execute(action, payload),
-        "manuals" => manuals::execute(action, payload),
         "settings" => settings::execute(action, payload),
         "hotkey" => hotkey::execute(action, payload),
         "jwt" => jwt::execute(action, payload),
@@ -138,7 +136,6 @@ pub fn supported_actions(domain: &str) -> Option<&'static [&'static str]> {
         "file_lock" => Some(file_lock::supported_actions()),
         "image" => Some(image::supported_actions()),
         "hosts" => Some(hosts::supported_actions()),
-        "manuals" => Some(manuals::supported_actions()),
         "settings" => Some(settings::supported_actions()),
         "hotkey" => Some(hotkey::supported_actions()),
         "jwt" => Some(jwt::supported_actions()),

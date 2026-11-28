@@ -4,7 +4,6 @@ mod background;
 mod clipboard;
 mod events;
 mod global_notification;
-mod manual_server;
 mod reference_card;
 mod shortcuts;
 mod tools;
@@ -225,21 +224,6 @@ fn main() {
                     eprintln!("allow attachments dir failed: {e}");
                 }
             }
-
-            // 启动离线文档 HTTP 服务器
-            // 打包后从 resource_dir/manuals 读取；开发模式下 fallback 到源码目录
-            let manuals_dir = {
-                let rd = app.path().resource_dir().ok().map(|d| d.join("manuals"));
-                if rd.as_ref().is_some_and(|d| d.exists()) {
-                    rd.unwrap()
-                } else {
-                    // 开发模式：src-tauri/../../../resources/manuals
-                    let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                        .join("../../../resources/manuals");
-                    std::fs::canonicalize(&dev).unwrap_or(dev)
-                }
-            };
-            manual_server::initialize_manual_servers(&manuals_dir);
 
             // 初始化正则模板目录
             let regex_dir = {

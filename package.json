@@ -22,7 +22,6 @@
     "package:win": "powershell -ExecutionPolicy Bypass -File scripts/package-lite-win.ps1",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "manuals:sync:mdn-js": "node scripts/scrape-mdn-js.mjs",
     "format": "prettier --write \"**/*.{ts,vue,json,md,mjs,cjs}\"",
     "format:check": "prettier --check \"**/*.{ts,vue,json,md,mjs,cjs}\""
   },
@@ -34,7 +33,6 @@
     "eslint-plugin-vue": "^10.11.1",
     "globals": "^17.12.0",
     "prettier": "^3.8.1",
-    "puppeteer-core": "25.4.0",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.71.0",
     "yaml": "2.8.3"

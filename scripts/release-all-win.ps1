@@ -199,7 +199,6 @@ function Copy-PortableFiles {
   $required = @(
     "lazycat-desktop.exe",
     "lazycat_lib.dll",
-    "manuals",
     "regex-library",
     "hotkey-library"
   )

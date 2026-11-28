@@ -111,7 +111,6 @@ declare module 'vue' {
     JwtPanel: typeof import('./src/components/JwtPanel.vue')['default']
     KeywordCommandEditor: typeof import('./src/components/settings/KeywordCommandEditor.vue')['default']
     LauncherPanel: typeof import('./src/components/LauncherPanel.vue')['default']
-    ManualPanel: typeof import('./src/components/ManualPanel.vue')['default']
     MarkdownPanel: typeof import('./src/components/MarkdownPanel.vue')['default']
     MavenPanel: typeof import('./src/components/MavenPanel.vue')['default']
     MdContent: typeof import('./src/components/MdContent.vue')['default']

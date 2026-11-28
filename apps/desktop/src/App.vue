@@ -212,7 +212,6 @@ const toolSearchMetaMap = computed(() => getToolSearchMetaMap());
 
 function getTabComponentProps(id: string) {
   if (ENCODE_PANEL_IDS.has(id)) return { activeTool: id };
-  if (id.startsWith("manual-")) return { manualId: id };
   if (id === "settings")
     return {
       hotkeyInput: hotkeyInput.value,

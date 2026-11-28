@@ -32,7 +32,6 @@ const DOMAINS: &[&str] = &[
     "file_lock",
     "image",
     "hosts",
-    "manuals",
     "settings",
     "hotkey",
     "jwt",
