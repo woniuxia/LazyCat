@@ -290,12 +290,6 @@ fn main() {
             tray::init_tray(app.handle())?;
 
             // 启动待办调度线程（周期实例生成 + 到期提醒派发）
-            if let Err(error) = tools::action_center::recover_interrupted_dispatches() {
-                eprintln!("action-center recovery failed: {error}");
-            }
-            if let Err(error) = tools::action_center::recover_interrupted_combination_runs() {
-                eprintln!("action-center combination recovery failed: {error}");
-            }
             background::start_todo_scheduler(app.handle().clone());
             background::start_clipboard_monitor(app.handle().clone());
             tools::vault::start_auto_lock_monitor(app.handle().clone());
@@ -334,7 +328,6 @@ fn main() {
             background::reminder_popup_dismiss,
             global_notification::global_notification_open_tool,
             global_notification::global_notification_open_follow_up,
-            global_notification::global_notification_open_action_run,
             window_manager::spotlight_open,
             window_manager::spotlight_pick,
             window_manager::spotlight_close,

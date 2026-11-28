@@ -21,8 +21,6 @@ function emit(name: string, payload: unknown): void {
 
 const handlers = () => ({
   isRealToolId: (toolId: string) => toolId === "formatter" || toolId === "todo",
-  onActionCenterDispatch: vi.fn(),
-  onInvalidActionCenterDispatch: vi.fn(),
   onHotkeyNavigate: vi.fn(),
 });
 
@@ -46,13 +44,7 @@ describe("useNavigationHandoff", () => {
     const current = handlers();
     await startNavigationHandoffListeners(current);
 
-    expect(listenMock).toHaveBeenCalledTimes(2);
-    emit(APP_EVENTS.ACTION_CENTER_DISPATCH_REQUEST, {
-      dispatchId: "dispatch-1",
-      actionType: "release_package.run",
-      targetToolId: "formatter",
-      targetId: "42",
-    });
+    expect(listenMock).toHaveBeenCalledTimes(1);
     emit(APP_EVENTS.HOTKEY_NAVIGATE, {
       target: "todo",
       didMoveToCursorMonitor: false,
@@ -61,32 +53,20 @@ describe("useNavigationHandoff", () => {
       itemId: "7",
     });
 
-    expect(current.onActionCenterDispatch).toHaveBeenCalledWith(
-      expect.objectContaining({ dispatchId: "dispatch-1" }),
-    );
     expect(current.onHotkeyNavigate).toHaveBeenCalledWith(
       expect.objectContaining({ targetToolId: "todo" }),
     );
 
     stopNavigationHandoffListeners();
-    expect(disposers).toHaveLength(2);
+    expect(disposers).toHaveLength(1);
     for (const dispose of disposers) expect(dispose).toHaveBeenCalledTimes(1);
   });
 
-  it("reports invalid action requests and does not duplicate listeners", async () => {
+  it("does not duplicate listeners on repeated starts", async () => {
     const current = handlers();
     await startNavigationHandoffListeners(current);
     await startNavigationHandoffListeners(current);
 
-    emit(APP_EVENTS.ACTION_CENTER_DISPATCH_REQUEST, {
-      dispatchId: "dispatch-2",
-      actionType: "release_package.run",
-      targetToolId: "unknown",
-      targetId: "42",
-    });
-
-    expect(listenMock).toHaveBeenCalledTimes(2);
-    expect(current.onInvalidActionCenterDispatch).toHaveBeenCalledTimes(1);
-    expect(current.onActionCenterDispatch).not.toHaveBeenCalled();
+    expect(listenMock).toHaveBeenCalledTimes(1);
   });
 });

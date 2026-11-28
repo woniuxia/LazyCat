@@ -1,27 +1,18 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { ref } from "vue";
 import { APP_EVENTS } from "../bridge/events";
-import type { ActionDispatchRequest } from "../types/action-center";
-import type {
-  ActionCenterNavigationTarget,
-  PendingToolInput,
-} from "../types/navigation-handoff";
+import type { PendingToolInput } from "../types/navigation-handoff";
 import {
-  normalizeActionDispatchRequest,
   resolveHotkeyNavigation,
   type HotkeyNavigationIntent,
   type ToolIdValidator,
 } from "../utils/navigation-handoff";
 
 const pendingToolInput = ref<PendingToolInput | null>(null);
-const pendingIntent = ref<ActionDispatchRequest | null>(null);
-const pendingActionCenterTarget = ref<ActionCenterNavigationTarget | null>(null);
 const pendingTodoCreate = ref(false);
 
 export interface NavigationHandoffHandlers {
   isRealToolId: ToolIdValidator;
-  onActionCenterDispatch: (request: ActionDispatchRequest) => void;
-  onInvalidActionCenterDispatch?: () => void;
   onHotkeyNavigate: (intent: HotkeyNavigationIntent) => void | Promise<void>;
 }
 
@@ -35,13 +26,6 @@ function disposeListeners(unlisteners: UnlistenFn[]): void {
 
 function registerNavigationListeners(handlers: NavigationHandoffHandlers): Promise<UnlistenFn[]> {
   const registrations = [
-    Promise.resolve().then(() =>
-      listen<unknown>(APP_EVENTS.ACTION_CENTER_DISPATCH_REQUEST, ({ payload }) => {
-        const request = normalizeActionDispatchRequest(payload, handlers.isRealToolId);
-        if (request) handlers.onActionCenterDispatch(request);
-        else handlers.onInvalidActionCenterDispatch?.();
-      }),
-    ),
     Promise.resolve().then(() =>
       listen<unknown>(APP_EVENTS.HOTKEY_NAVIGATE, ({ payload }) => {
         const intent = resolveHotkeyNavigation(payload, handlers.isRealToolId);
@@ -96,62 +80,24 @@ export function useNavigationHandoff() {
     return current;
   }
 
-  function setPendingIntent(intent: ActionDispatchRequest): void {
-    pendingIntent.value = intent;
-  }
-
-  function consumePendingIntent(toolId: string): ActionDispatchRequest | null {
-    if (pendingIntent.value?.targetToolId !== toolId) return null;
-    const current = pendingIntent.value;
-    pendingIntent.value = null;
-    return current;
-  }
-
-  function requestCombination(combinationId: number): void {
-    if (!Number.isSafeInteger(combinationId) || combinationId <= 0) return;
-    pendingActionCenterTarget.value = { kind: "combination", combinationId };
-  }
-
-  function requestRun(runId: string): void {
-    const normalized = runId.trim();
-    if (!normalized) return;
-    pendingActionCenterTarget.value = { kind: "run", runId: normalized };
-  }
-
-  function consumeActionCenterTarget(target: ActionCenterNavigationTarget): void {
-    if (pendingActionCenterTarget.value === target) pendingActionCenterTarget.value = null;
-  }
-
   function requestTodoCreate(): void {
     pendingTodoCreate.value = true;
   }
 
   function reset(): void {
     pendingToolInput.value = null;
-    pendingIntent.value = null;
-    pendingActionCenterTarget.value = null;
     pendingTodoCreate.value = false;
   }
 
   return {
     pendingToolInput,
-    pendingIntent,
-    pendingActionCenterTarget,
     pendingTodoCreate,
     setPendingToolInput,
     consumePendingToolInput,
-    setPendingIntent,
-    consumePendingIntent,
-    requestCombination,
-    requestRun,
-    consumeActionCenterTarget,
     requestTodoCreate,
     reset,
   };
 }
 
-export type {
-  ActionCenterNavigationTarget,
-  PendingToolInput,
-} from "../types/navigation-handoff";
+export type { PendingToolInput } from "../types/navigation-handoff";
 export type { HotkeyNavigationIntent } from "../utils/navigation-handoff";

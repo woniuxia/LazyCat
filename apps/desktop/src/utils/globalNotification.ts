@@ -1,7 +1,6 @@
 import type {
   GlobalNotification,
   GlobalNotificationAction,
-  ActionCombinationNotification,
   ReleasePackageNotification,
   ReleasePackageNotificationStatus,
   TodoReminderNotification,
@@ -11,7 +10,6 @@ import type { ReleasePackageEnvironmentKind, ReleasePackageType } from "../types
 
 const TODO_PRIORITIES = new Set(["P0", "P1", "P2", "P3"]);
 const TODO_REMINDER_PRESETS = new Set(["", "0m", "none", "5m", "10m", "30m", "1h", "1d", "2d"]);
-const TODO_ACTIVE_ACTION_STATUSES = new Set(["pending_confirmation", "running"]);
 const RELEASE_PACKAGE_STATUSES = new Set<ReleasePackageNotificationStatus>([
   "succeeded",
   "partially_succeeded",
@@ -23,7 +21,6 @@ const RELEASE_PACKAGE_STATUSES = new Set<ReleasePackageNotificationStatus>([
 ]);
 const RELEASE_PACKAGE_TYPES = new Set<ReleasePackageType>(["local_archive", "server_upload"]);
 const RELEASE_PACKAGE_ENVIRONMENTS = new Set<ReleasePackageEnvironmentKind>(["test", "production"]);
-const ACTION_COMBINATION_STATUSES = new Set(["succeeded", "partially_succeeded", "failed"]);
 
 function invalidNotification(): never {
   throw new Error("无效的全局通知");
@@ -85,21 +82,6 @@ function hasValidCommonFields(value: Record<string, unknown>): boolean {
   return isNonEmptyString(value.id) && isNonEmptyString(value.createdAt);
 }
 
-function isTodoReminderAction(value: unknown): boolean {
-  if (!isRecord(value)) return false;
-  return (
-    isPositiveSafeInteger(value.bindingId) &&
-    isNonEmptyString(value.actionType) &&
-    isNonEmptyString(value.actionLabel) &&
-    isNonEmptyString(value.targetLabel) &&
-    typeof value.available === "boolean" &&
-    (value.unavailableReason === undefined || isNonEmptyString(value.unavailableReason)) &&
-    (value.activeDispatchStatus === undefined ||
-      (typeof value.activeDispatchStatus === "string" &&
-        TODO_ACTIVE_ACTION_STATUSES.has(value.activeDispatchStatus)))
-  );
-}
-
 function isTodoReminderNotification(value: unknown): value is TodoReminderNotification {
   if (!isRecord(value)) return false;
   return (
@@ -115,8 +97,7 @@ function isTodoReminderNotification(value: unknown): value is TodoReminderNotifi
     typeof value.reminderPreset === "string" &&
     TODO_REMINDER_PRESETS.has(value.reminderPreset) &&
     typeof value.priority === "string" &&
-    TODO_PRIORITIES.has(value.priority) &&
-    (value.action === undefined || isTodoReminderAction(value.action))
+    TODO_PRIORITIES.has(value.priority)
   );
 }
 
@@ -153,28 +134,10 @@ function isReleasePackageNotification(value: unknown): value is ReleasePackageNo
   );
 }
 
-function isActionCombinationNotification(value: unknown): value is ActionCombinationNotification {
-  if (!isRecord(value)) return false;
-  return (
-    value.kind === "action-combination" &&
-    hasValidCommonFields(value) &&
-    isNonEmptyString(value.runId) &&
-    value.id === `action-combination:${value.runId}` &&
-    isPositiveSafeInteger(value.combinationId) &&
-    isNonEmptyString(value.combinationName) &&
-    typeof value.status === "string" &&
-    ACTION_COMBINATION_STATUSES.has(value.status) &&
-    Array.isArray(value.failedStepLabels) &&
-    value.failedStepLabels.every(isNonEmptyString) &&
-    (value.error === undefined || typeof value.error === "string")
-  );
-}
-
 function parseGlobalNotification(value: unknown): GlobalNotification {
   if (isTodoReminderNotification(value)) return value;
   if (isFollowUpReviewNotification(value)) return value;
   if (isReleasePackageNotification(value)) return value;
-  if (isActionCombinationNotification(value)) return value;
   return invalidNotification();
 }
 
@@ -204,15 +167,11 @@ export function globalNotificationActions(
   notification: GlobalNotification,
 ): GlobalNotificationAction[] {
   if (notification.kind === "todo-reminder") {
-    return [notification.action ? "dispatch-action" : "complete", "dismiss", "snooze"];
+    return ["complete", "dismiss", "snooze"];
   }
 
   if (notification.kind === "follow-up-review") {
     return notification.itemId ? ["open-tool", "snooze"] : ["open-tool"];
-  }
-
-  if (notification.kind === "action-combination") {
-    return ["open-tool", "acknowledge"];
   }
 
   const actions: GlobalNotificationAction[] = ["open-tool"];
@@ -225,21 +184,6 @@ export function globalNotificationActions(
   }
   actions.push("acknowledge");
   return actions;
-}
-
-export function actionCombinationNotificationCopy(
-  status: ActionCombinationNotification["status"],
-): { title: string; detail: string } {
-  switch (status) {
-    case "succeeded":
-      return { title: "组合动作运行成功", detail: "全部动作步骤已完成" };
-    case "partially_succeeded":
-      return { title: "组合动作部分完成", detail: "部分步骤失败，请查看运行记录" };
-    case "failed":
-      return { title: "组合动作运行失败", detail: "没有步骤成功完成，请查看运行记录" };
-    default:
-      return assertNever(status);
-  }
 }
 
 export function releasePackageNotificationCopy(

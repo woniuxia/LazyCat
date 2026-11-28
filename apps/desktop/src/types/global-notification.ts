@@ -1,4 +1,4 @@
-import type { TodoPriority, TodoReminderActionSummary, TodoReminderPreset } from "./todo";
+import type { TodoPriority, TodoReminderPreset } from "./todo";
 import type { ReleasePackageEnvironmentKind, ReleasePackageType } from "./release-package";
 
 export type ReleasePackageNotificationStatus =
@@ -12,7 +12,6 @@ export type ReleasePackageNotificationStatus =
 
 export type GlobalNotificationAction =
   | "complete"
-  | "dispatch-action"
   | "dismiss"
   | "snooze"
   | "open-tool"
@@ -34,7 +33,6 @@ export interface TodoReminderNotification extends GlobalNotificationBase {
   fireAt: string;
   reminderPreset: TodoReminderPreset | "";
   priority: TodoPriority;
-  action?: TodoReminderActionSummary;
 }
 
 export interface FollowUpReviewNotification extends GlobalNotificationBase {
@@ -59,18 +57,7 @@ export interface ReleasePackageNotification extends GlobalNotificationBase {
   error?: string;
 }
 
-export interface ActionCombinationNotification extends GlobalNotificationBase {
-  kind: "action-combination";
-  runId: string;
-  combinationId: number;
-  combinationName: string;
-  status: "succeeded" | "partially_succeeded" | "failed";
-  failedStepLabels: string[];
-  error?: string;
-}
-
 export type GlobalNotification =
   | TodoReminderNotification
   | FollowUpReviewNotification
-  | ReleasePackageNotification
-  | ActionCombinationNotification;
+  | ReleasePackageNotification;

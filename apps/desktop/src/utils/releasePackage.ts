@@ -94,7 +94,6 @@ export interface ReleasePackageStartPayloadInput {
   preflightToken: string;
   overwriteRemoteTargets: readonly ReleasePackageTarget[];
   productionConfirmed: boolean;
-  actionDispatchId?: string;
 }
 
 export type ReleasePackageStartPayload =
@@ -104,7 +103,6 @@ export type ReleasePackageStartPayload =
       folderName: string;
       overwriteExisting: boolean;
       productionConfirmed?: true;
-      actionDispatchId?: string;
     }
   | {
       environmentId: number;
@@ -112,7 +110,6 @@ export type ReleasePackageStartPayload =
       preflightToken: string;
       overwriteRemoteTargets: ReleasePackageTarget[];
       productionConfirmed?: true;
-      actionDispatchId?: string;
     };
 
 export function createReleasePackageStartPayload(
@@ -123,7 +120,6 @@ export function createReleasePackageStartPayload(
     environmentId: input.environmentId,
     targets: [...input.targets],
     ...(input.productionConfirmed === true ? { productionConfirmed: true as const } : {}),
-    ...(input.actionDispatchId !== undefined ? { actionDispatchId: input.actionDispatchId } : {}),
   };
   if (packageType === "local_archive") {
     return {

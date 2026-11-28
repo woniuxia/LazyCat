@@ -1533,7 +1533,6 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import type { InputInstance } from "element-plus";
 import { open } from "@tauri-apps/plugin-dialog";
 import { invokeToolByChannel } from "../bridge/tauri";
-import { useActionDispatchIntent } from "../composables/useActionDispatchIntent";
 import { useReleasePackageRuntime } from "../composables/useReleasePackageRuntime";
 import { useReleasePackageCommandRetry } from "../composables/useReleasePackageCommandRetry";
 import {
@@ -1542,7 +1541,6 @@ import {
 } from "../composables/useReleasePackageUploadPreflight";
 import { useVaultInlineUnlock } from "../composables/useVaultInlineUnlock";
 import VaultInlineUnlock from "./VaultInlineUnlock.vue";
-import type { ActionDispatchRequest } from "../types";
 import type { UsageSummary } from "../types/usage";
 import type {
   ReleasePackageBranchCheck,
@@ -1640,7 +1638,7 @@ const productionConfirmed = ref(false);
 const branchChecking = ref(false);
 const branchCheckResult = ref<ReleasePackageBranchCheckResult | null>(null);
 let branchCheckRequestId = 0;
-const pendingActionDispatchId = ref<string | null>(null);
+
 const prepareResult = ref<ReleasePackagePrepareResult | null>(null);
 const folderName = ref("");
 const selectedTargets = ref<ReleasePackageTarget[]>(createDefaultReleasePackageTargets());
@@ -1689,7 +1687,6 @@ const preflightStageText: Record<
     description: "正在连接服务器并确认远程目标是否存在，请稍候…",
   },
 };
-const { watchPendingIntent } = useActionDispatchIntent();
 const statusTagTypes: Record<
   ReleasePackageRunStatus,
   "primary" | "success" | "info" | "warning" | "danger"
@@ -2680,23 +2677,8 @@ async function confirmProductionStart(): Promise<void> {
   }
 }
 
-async function stopPendingActionDispatch(
-  outcome: "cancelled" | "failed",
-  error?: string,
-): Promise<void> {
-  const dispatchId = pendingActionDispatchId.value;
-  if (!dispatchId) return;
-  await invokeToolByChannel("tool:action-center:dispatch-cancel", {
-    dispatchId,
-    outcome,
-    ...(error ? { error } : {}),
-  });
-  pendingActionDispatchId.value = null;
-}
-
 async function closeStartDialog(): Promise<void> {
   if (prepareLoading.value) return;
-  await stopPendingActionDispatch("cancelled");
   resetProductionBranchCheck();
   confirmVisible.value = false;
   await clearSensitiveStartState();
@@ -2705,7 +2687,6 @@ async function closeStartDialog(): Promise<void> {
 async function beforeCloseStartDialog(done: () => void): Promise<void> {
   if (starting.value || prepareLoading.value) return;
   try {
-    await stopPendingActionDispatch("cancelled");
     resetProductionBranchCheck();
     done();
   } catch (error) {
@@ -2753,49 +2734,6 @@ function findEnvironmentById(environmentId: string | number): {
     if (environment) return { project, environment };
   }
   return null;
-}
-
-async function applyActionDispatchIntent(intent: ActionDispatchRequest): Promise<void> {
-  if (intent.actionType !== "release_package.run") return;
-  pendingActionDispatchId.value = intent.dispatchId;
-  try {
-    if (dirty.value) {
-      await stopPendingActionDispatch("failed", "上线包页面有未保存配置，未切换打包项目");
-      ElMessage.error("上线包页面有未保存配置，动作已停止");
-      return;
-    }
-    if (running.value) {
-      await stopPendingActionDispatch("failed", "已有发布打包任务正在运行");
-      ElMessage.error("已有发布打包任务正在运行，动作已停止");
-      return;
-    }
-    const loaded = await loadProjects({ preserveEditor: true });
-    if (!loaded) {
-      await stopPendingActionDispatch("failed", "加载上线包配置失败");
-      return;
-    }
-    const targetLocation = findEnvironmentById(intent.targetId);
-    if (!targetLocation) {
-      await stopPendingActionDispatch("failed", "上线包环境配置不存在");
-      ElMessage.error("上线包环境配置不存在，动作已停止");
-      return;
-    }
-    const target = targetLocation.environment;
-    if (!target.configured) {
-      await stopPendingActionDispatch("failed", "上线包环境配置不完整");
-      ElMessage.error("上线包环境配置不完整，动作已停止");
-      return;
-    }
-    selectedId.value = targetLocation.project.id;
-    selectedEnvironmentKind.value = target.environment;
-    restoreSelectedDrafts();
-    const prepareError = await prepareStart();
-    if (prepareError) {
-      await stopPendingActionDispatch("failed", prepareError.message);
-    }
-  } catch (error) {
-    showError(error);
-  }
 }
 
 function retryUploadTargets(): ReleasePackageTarget[] {
@@ -3197,7 +3135,6 @@ async function confirmStart(): Promise<void> {
         startCancellation,
       ]);
       if (overwriteDecision === null) {
-        await stopPendingActionDispatch("cancelled");
         return;
       }
       overwriteExisting = overwriteDecision;
@@ -3211,13 +3148,11 @@ async function confirmStart(): Promise<void> {
         return;
       }
       if (preflightOutcome === null || preflightOutcome === "cancelled") {
-        await stopPendingActionDispatch("cancelled");
         return;
       }
     }
     await runtime.ensureListeners();
     if (cancelPendingStart.value) {
-      await stopPendingActionDispatch("cancelled");
       confirmVisible.value = false;
       ElMessage.info(isRetry ? "已取消上传" : "已取消打包");
       return;
@@ -3242,10 +3177,8 @@ async function confirmStart(): Promise<void> {
             preflightToken: uploadPreflight.preflightToken.value,
             overwriteRemoteTargets: overwriteRemoteTargets.value,
             productionConfirmed: productionConfirmed.value,
-            actionDispatchId: pendingActionDispatchId.value ?? undefined,
           }),
         )) as ReleasePackageStartResult);
-    pendingActionDispatchId.value = null;
     runtime.bindStartedRun(result.runId, environmentId);
     confirmVisible.value = false;
     if (cancelPendingStart.value) {
@@ -3269,14 +3202,6 @@ async function confirmStart(): Promise<void> {
     }
     if (runtimeStartBegun) {
       runtime.abortStart(error instanceof Error ? error.message : String(error));
-    }
-    try {
-      await stopPendingActionDispatch(
-        "failed",
-        error instanceof Error ? error.message : String(error),
-      );
-    } catch (dispatchError) {
-      showError(dispatchError);
     }
     await handleUploadIntegrationError(error, "start");
   } finally {
@@ -3498,7 +3423,6 @@ watch(
 watch(selectedId, () => {
   titleEditing.value = false;
 });
-watchPendingIntent("release-package", applyActionDispatchIntent);
 
 onMounted(async () => {
   void loadVaultServerOptions();

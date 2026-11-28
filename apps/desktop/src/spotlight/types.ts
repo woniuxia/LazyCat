@@ -11,7 +11,6 @@ export type SpotlightProviderId =
   | "browser-profiles"
   | "suggestion"
   | "launcher"
-  | "action-center"
   | "__keyword__";
 
 export type QuickCommandId = "todo-create" | "calc" | "calc-eq";

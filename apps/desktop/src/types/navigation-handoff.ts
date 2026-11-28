@@ -22,7 +22,3 @@ export interface PendingToolInput {
   vaultDraft?: VaultPendingDraft;
   meta?: Record<string, unknown>;
 }
-
-export type ActionCenterNavigationTarget =
-  | { kind: "combination"; combinationId: number }
-  | { kind: "run"; runId: string };

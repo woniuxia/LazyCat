@@ -7,7 +7,6 @@ use std::path::Path;
 const SYNC_GUIDE: &str = "新增 action 需同步：模块 supported_actions、bridge/tauri.ts CHANNEL_MAP";
 
 const DOMAINS: &[&str] = &[
-    "action_center",
     "api_mock",
     "browser_profiles",
     "encode",
@@ -163,9 +162,9 @@ fn rust_events_are_declared_on_frontend() {
 fn channel_map_parser_accepts_multiline_entries() {
     let source = r#"
         const CHANNEL_MAP = {
-          "tool:action-center:combination-definition-list": {
-            domain: "action_center",
-            action: "combination_definition_list",
+          "tool:release-package:project-list": {
+            domain: "release_package",
+            action: "project_list",
           },
         };
     "#;
@@ -173,8 +172,8 @@ fn channel_map_parser_accepts_multiline_entries() {
     assert_eq!(
         parse_channel_map_source(source),
         vec![(
-            "action_center".to_string(),
-            "combination_definition_list".to_string(),
+            "release_package".to_string(),
+            "project_list".to_string(),
         )]
     );
 }

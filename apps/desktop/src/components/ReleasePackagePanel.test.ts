@@ -291,13 +291,6 @@ describe("ReleasePackagePanel", () => {
     expect(source).toContain("confirmProductionRetry()");
   });
 
-  it("selects an action target by environment id without keeping the default test environment", () => {
-    expect(source).toContain("async function applyActionDispatchIntent");
-    expect(source).toContain("findEnvironmentById");
-    expect(source).toContain("selectedEnvironmentKind.value = target.environment");
-    expect(source).toContain("await prepareStart()");
-  });
-
   it("renders fixed test and production environments and defaults to test", () => {
     expect(source).toContain('value="test"');
     expect(source).toContain('value="production"');
@@ -1283,94 +1276,10 @@ describe("ReleasePackagePanel", () => {
     expect(appSource).toContain('@open-tool="onSelect"');
   });
 
-  it("routes action dispatch intents before selecting the target tool", () => {
-    const listenerStart = handoffSource.indexOf("APP_EVENTS.ACTION_CENTER_DISPATCH_REQUEST");
-    const listenerEnd = handoffSource.indexOf("\n    ),", listenerStart);
-    const listenerSource = handoffSource.slice(listenerStart, listenerEnd);
-    const dispatchStart = appSource.indexOf("onActionCenterDispatch:");
-    const dispatchEnd = appSource.indexOf("onInvalidActionCenterDispatch:", dispatchStart);
-    const dispatchSource = appSource.slice(dispatchStart, dispatchEnd);
-
-    expect(listenerStart).toBeGreaterThan(-1);
-    expect(listenerSource).toContain("normalizeActionDispatchRequest(payload");
-    expect(dispatchSource).toContain("navigationHandoff.setPendingIntent(request)");
-    expect(dispatchSource).toContain("onSelect(request.targetToolId)");
-    expect(dispatchSource.indexOf("navigationHandoff.setPendingIntent(request)")).toBeLessThan(
-      dispatchSource.indexOf("onSelect(request.targetToolId)"),
-    );
-    expect(dispatchSource).not.toContain("setPendingToolInput");
-  });
-
-  it("consumes release-package intents without overwriting a dirty or running editor", () => {
-    const applyStart = source.indexOf("async function applyActionDispatchIntent");
-    const applyEnd = source.indexOf("\nasync function", applyStart + 1);
-    const applySource = source.slice(applyStart, applyEnd);
-    const dirtyStart = applySource.indexOf("if (dirty.value)");
-    const runningStart = applySource.indexOf("if (running.value)");
-    const dirtyBranch = applySource.slice(dirtyStart, runningStart);
-
-    expect(source).toContain('watchPendingIntent("release-package", applyActionDispatchIntent)');
-    expect(applySource).toContain('intent.actionType !== "release_package.run"');
-    expect(dirtyBranch).toContain('stopPendingActionDispatch("failed"');
-    expect(dirtyBranch).not.toContain("selectedId.value =");
-    expect(dirtyBranch).not.toContain("restoreSelectedDrafts");
-    expect(applySource).toContain(
-      'stopPendingActionDispatch("failed", "已有发布打包任务正在运行")',
-    );
-  });
-
-  it("reloads and selects the exact intent target before using the existing prepare flow", () => {
-    const applyStart = source.indexOf("async function applyActionDispatchIntent");
-    const applyEnd = source.indexOf("\nasync function", applyStart + 1);
-    const applySource = source.slice(applyStart, applyEnd);
-
-    expect(applySource).toContain("const loaded = await loadProjects({ preserveEditor: true })");
-    expect(applySource).toContain("findEnvironmentById(intent.targetId)");
-    expect(applySource).toContain('stopPendingActionDispatch("failed", "上线包环境配置不存在")');
-    expect(applySource).toContain('stopPendingActionDispatch("failed", "上线包环境配置不完整")');
-    expect(applySource).not.toContain("projects.value[0]");
-    expect(applySource).toContain("selectedId.value = targetLocation.project.id");
-    expect(applySource).toContain("selectedEnvironmentKind.value = target.environment");
-    expect(applySource).toContain("restoreSelectedDrafts()");
-    expect(applySource).toContain("const prepareError = await prepareStart()");
-  });
-
-  it("finishes pending dispatches explicitly on cancellation, failure, or successful start", () => {
-    const stopStart = source.indexOf("async function stopPendingActionDispatch");
-    const stopEnd = source.indexOf("\nasync function", stopStart + 1);
-    const stopSource = source.slice(stopStart, stopEnd);
-    const confirmStart = source.slice(
-      source.indexOf("async function confirmStart"),
-      source.indexOf("async function cancelRun"),
-    );
-
-    expect(stopSource).toContain('"tool:action-center:dispatch-cancel"');
-    expect(stopSource).toContain("dispatchId");
-    expect(stopSource).toContain("outcome");
-    expect(source).toContain(':before-close="beforeCloseStartDialog"');
-    expect(source).toContain('await stopPendingActionDispatch("cancelled")');
-    expect(confirmStart).toMatch(/await stopPendingActionDispatch\(\s*"failed"/u);
-    expect(confirmStart).toContain("pendingActionDispatchId.value = null");
-  });
-
-  it("passes the dispatch id only to a fresh package start", () => {
-    const confirmStart = source.slice(
-      source.indexOf("async function confirmStart"),
-      source.indexOf("async function cancelRun"),
-    );
-    const retryStart = confirmStart.indexOf('"tool:release-package:upload-retry"');
-    const normalStart = confirmStart.indexOf('"tool:release-package:start"');
-
-    expect(confirmStart).toContain("actionDispatchId: pendingActionDispatchId.value ?? undefined");
-    expect(retryStart).toBeGreaterThan(-1);
-    expect(normalStart).toBeGreaterThan(retryStart);
-    expect(confirmStart.slice(retryStart, normalStart)).not.toContain("actionDispatchId");
-  });
-
-  it("returns dialog reset failures to the pending dispatch flow", () => {
+  it("returns dialog reset failures to the prepare flow", () => {
     const prepareStart = source.slice(
       source.indexOf("async function prepareStart"),
-      source.indexOf("async function applyActionDispatchIntent"),
+      source.indexOf("function retryUploadTargets"),
     );
 
     expect(prepareStart.indexOf("try {")).toBeLessThan(

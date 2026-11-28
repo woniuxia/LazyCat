@@ -1,5 +1,3 @@
-import type { ActionBindingInput, ActionBindingSummary } from "./action-center";
-
 export type TodoPriority = "P0" | "P1" | "P2" | "P3";
 
 export type TodoStatus = "pending" | "in_progress" | "completed";
@@ -100,7 +98,6 @@ export interface TodoItem {
   completedAt: string | null;
   createdAt: string;
   updatedAt: string;
-  actionBinding?: ActionBindingSummary | null;
 }
 
 export interface TodoReminderEvent {
@@ -124,17 +121,6 @@ export interface TodoReminderDispatch {
   fireAt: string;
   reminderPreset: TodoReminderPreset | "";
   priority: TodoPriority;
-  action?: TodoReminderActionSummary;
-}
-
-export interface TodoReminderActionSummary {
-  bindingId: number;
-  actionType: string;
-  actionLabel: string;
-  targetLabel: string;
-  available: boolean;
-  unavailableReason?: string;
-  activeDispatchStatus?: "pending_confirmation" | "running";
 }
 
 export interface TodoRecurrenceInput {
@@ -161,5 +147,4 @@ export interface TodoItemUpsertPayload {
   status?: TodoStatus;
   links?: { url: string; title: string }[];
   recurrence?: TodoRecurrenceInput | null;
-  actionBinding?: ActionBindingInput | null;
 }

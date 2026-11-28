@@ -38,7 +38,6 @@ vi.mock("../../bridge/tauri", () => ({
     if (channel === "tool:todo:item-list") return { items: state.items };
     if (channel === "tool:todo:type-list") return { items: [] };
     if (channel === "tool:todo:assignee-list") return { items: [] };
-    if (channel === "tool:action-center:definition-list") return { definitions: [] };
     if (channel === "tool:todo:item-create") {
       const id = state.items.length + 1;
       state.items.push({

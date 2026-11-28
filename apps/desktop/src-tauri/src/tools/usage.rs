@@ -13,7 +13,6 @@ pub const RESOURCE_SNIPPET: &str = "snippet";
 pub const RESOURCE_VAULT_ENTRY: &str = "vault-entry";
 pub const RESOURCE_DATA_DICTIONARY_RECORD: &str = "data-dictionary-record";
 pub const RESOURCE_TODO_ITEM: &str = "todo-item";
-pub const RESOURCE_ACTION_COMBINATION: &str = "action-combination";
 pub const RESOURCE_RELEASE_PACKAGE_PROJECT: &str = "release-package-project";
 
 pub const ACTION_OPEN: &str = "open";
@@ -21,7 +20,6 @@ pub const ACTION_LAUNCH: &str = "launch";
 pub const ACTION_VIEW: &str = "view";
 pub const ACTION_REVEAL: &str = "reveal";
 pub const ACTION_COPY: &str = "copy";
-pub const ACTION_RUN: &str = "run";
 
 const MIGRATION_NAME: &str = "usage_v1";
 const DAY_MS: i64 = 86_400_000;
@@ -309,7 +307,6 @@ fn resource_summaries_with_conn(conn: &Connection, payload: &Value) -> Result<Va
         RESOURCE_VAULT_ENTRY,
         RESOURCE_DATA_DICTIONARY_RECORD,
         RESOURCE_TODO_ITEM,
-        RESOURCE_ACTION_COMBINATION,
     ];
     let mut requests = Vec::with_capacity(refs.len());
     for item in refs {
@@ -1104,10 +1101,7 @@ mod tests {
         let conn = connection();
         ensure_schema_and_migrate(&conn).unwrap();
         let now = Utc::now().timestamp_millis();
-        let cases = [
-            (RESOURCE_TODO_ITEM, "11", ACTION_OPEN),
-            (RESOURCE_ACTION_COMBINATION, "33", ACTION_RUN),
-        ];
+        let cases = [(RESOURCE_TODO_ITEM, "11", ACTION_OPEN)];
 
         for &(resource_type, resource_id, action) in &cases {
             record_at(

@@ -1,11 +1,6 @@
 use chrono::{DateTime, Duration, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
-
-use crate::tools::action_center::{
-    apply_todo_binding_patch, attach_todo_binding_summaries, delete_todo_binding,
-    ensure_todo_can_become_recurring, parse_binding_patch, BindingPatch,
-};
 use crate::tools::helpers::db_conn;
 use crate::tools::usage::{self, UsageKey, ACTION_OPEN, RESOURCE_TODO_ITEM};
 
@@ -442,7 +437,6 @@ pub(crate) fn item_list_with_conn(conn: &Connection, payload: &Value) -> Result<
         items.push(item);
     }
 
-    attach_todo_binding_summaries(conn, &mut items)?;
     sort_item_rows(&mut items);
     Ok(json!({ "items": items }))
 }
@@ -458,7 +452,6 @@ pub(crate) fn item_create_with_conn(
     conn: &mut Connection,
     payload: &Value,
 ) -> Result<Value, String> {
-    let binding_patch = parse_binding_patch(payload)?;
     let title = parse_string(payload, "title").ok_or("标题不能为空")?;
     let type_id = parse_i64(payload, "typeId");
     let priority = normalize_priority(payload.get("priority").and_then(Value::as_str))?;
@@ -471,10 +464,6 @@ pub(crate) fn item_create_with_conn(
     let kind = parse_item_kind(payload);
     let assignee_ids = parse_assignee_ids(payload);
     let reminder_presets = parse_reminder_presets(payload)?.unwrap_or_default();
-
-    if kind == SERIES_KIND_RECURRING && matches!(binding_patch, BindingPatch::Set { .. }) {
-        return Err("周期事项暂不支持执行动作".into());
-    }
 
     let tx = conn
         .transaction()
@@ -567,7 +556,6 @@ pub(crate) fn item_create_with_conn(
         id
     };
 
-    apply_todo_binding_patch(&tx, item_id, &kind, binding_patch, true)?;
     tx.commit()
         .map_err(|error| format!("提交事务失败: {error}"))?;
     Ok(json!({ "ok": true, "id": item_id, "rootId": item_id }))
@@ -584,7 +572,6 @@ pub(crate) fn item_update_with_conn(
     database: &mut Connection,
     payload: &Value,
 ) -> Result<Value, String> {
-    let binding_patch = parse_binding_patch(payload)?;
     let id = parse_i64(payload, "id").ok_or("缺少事项 id")?;
     let tx = database
         .transaction()
@@ -602,9 +589,6 @@ pub(crate) fn item_update_with_conn(
 
     // Detect kind change
     let new_kind = parse_item_kind(payload);
-    if kind == SERIES_KIND_ONE_OFF && new_kind == SERIES_KIND_RECURRING {
-        ensure_todo_can_become_recurring(conn, id, &binding_patch)?;
-    }
     if kind == SERIES_KIND_RECURRING && new_kind == SERIES_KIND_ONE_OFF {
         // recurring -> one_off: delete series rule, clear series_id and parent_id
         if let Some(sid) = series_id {
@@ -798,7 +782,6 @@ pub(crate) fn item_update_with_conn(
         }
     }
 
-    apply_todo_binding_patch(conn, id, &new_kind, binding_patch, false)?;
     tx.commit()
         .map_err(|error| format!("提交事务失败: {error}"))?;
     Ok(json!({ "ok": true }))
@@ -911,7 +894,6 @@ pub(crate) fn item_delete_with_conn(conn: &Connection, payload: &Value) -> Resul
         .map_err(|e| format!("查询事项失败: {e}"))?
         .ok_or("事项不存在")?;
     let (kind, series_id, status) = item;
-    delete_todo_binding(conn, id)?;
 
     if scope == SCOPE_FUTURE_INSTANCES && kind == SERIES_KIND_RECURRING {
         // 暂停规则 + 删除当前项

@@ -64,14 +64,6 @@ describe("toolCatalog release package", () => {
   });
 });
 
-describe("toolCatalog action center", () => {
-  it("registers the action center as a real tool", () => {
-    expect(getAllTools()).toContainEqual(
-      expect.objectContaining({ id: "action-center", name: "动作中心" }),
-    );
-    expect(isRealToolId("action-center")).toBe(true);
-  });
-});
 
 describe("toolCatalog exception stack organizer", () => {
   it("registers the exception stack organizer as a real tool", () => {

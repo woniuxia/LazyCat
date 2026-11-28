@@ -139,7 +139,6 @@ import "../spotlight/providers/data-dictionary";
 import { browserProfilesProvider } from "../spotlight/providers/browser-profiles";
 import "../spotlight/providers/suggestion";
 import "../spotlight/providers/launcher";
-import "../spotlight/providers/action-center";
 import { listenBrowserProfilesChanged } from "../spotlight/browser-profiles-events";
 import * as configStore from "../spotlight/config-store";
 import { createSpotlightEngine } from "../spotlight/engine";

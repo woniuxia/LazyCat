@@ -735,33 +735,6 @@ Copy-Item -Path '.\\config\\*' -Destination '.\\release\\config' -Recurse -Force
     },
   );
 
-  it("adds a dispatch id only to action-triggered starts", () => {
-    expect(
-      createReleasePackageStartPayload("local_archive", {
-        environmentId: 11,
-        targets: ["frontend", "backend"],
-        folderName: "20260725-客户门户",
-        overwriteExisting: false,
-        preflightToken: "",
-        overwriteRemoteTargets: [],
-        productionConfirmed: false,
-        actionDispatchId: "dispatch-1",
-      }),
-    ).toMatchObject({ actionDispatchId: "dispatch-1" });
-
-    expect(
-      createReleasePackageStartPayload("local_archive", {
-        environmentId: 11,
-        targets: ["frontend"],
-        folderName: "manual",
-        overwriteExisting: false,
-        preflightToken: "",
-        overwriteRemoteTargets: [],
-        productionConfirmed: false,
-      }),
-    ).not.toHaveProperty("actionDispatchId");
-  });
-
   it("adds production confirmation only for strict true", () => {
     const input = {
       environmentId: 12,

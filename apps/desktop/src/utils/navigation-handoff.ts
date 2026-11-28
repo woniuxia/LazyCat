@@ -1,15 +1,9 @@
-import type { ActionDispatchRequest } from "../types/action-center";
-import type {
-  ActionCenterNavigationTarget,
-  PendingToolInput,
-  PendingInputSource,
-} from "../types/navigation-handoff";
+import type { PendingToolInput, PendingInputSource } from "../types/navigation-handoff";
 import type { HotkeyNavigatePayload } from "./hotkeyNavigate";
 
 export type ToolIdValidator = (toolId: string) => boolean;
 
 export type HotkeyFocusTarget =
-  | { kind: "action-center"; target: ActionCenterNavigationTarget }
   | { kind: "todo"; itemId: number }
   | { kind: "follow-up"; itemId: number | null; dueOnly: boolean }
   | { kind: "data-dictionary"; itemId: number };
@@ -37,23 +31,6 @@ function readOptionalString(
   const value = record[key];
   if (value === undefined) return undefined;
   return typeof value === "string" ? value : null;
-}
-
-export function normalizeActionDispatchRequest(
-  payload: unknown,
-  isRealToolId: ToolIdValidator,
-): ActionDispatchRequest | null {
-  const record = asRecord(payload);
-  if (!record) return null;
-
-  const dispatchId = readRequiredString(record, "dispatchId");
-  const actionType = readRequiredString(record, "actionType");
-  const targetToolId = readRequiredString(record, "targetToolId");
-  const targetId = readRequiredString(record, "targetId");
-  if (!dispatchId || !actionType || !targetToolId || !targetId) return null;
-  if (!isRealToolId(targetToolId)) return null;
-
-  return { dispatchId, actionType, targetToolId, targetId };
 }
 
 export function normalizeHotkeyNavigatePayload(
@@ -113,16 +90,6 @@ function resolveFocusTarget(payload: HotkeyNavigatePayload): HotkeyFocusTarget |
     };
   }
   if (!payload.itemId) return undefined;
-
-  if (payload.target === "action-center") {
-    if (payload.view === "run" && payload.itemId.trim()) {
-      return { kind: "action-center", target: { kind: "run", runId: payload.itemId.trim() } };
-    }
-    const combinationId = parsePositiveId(payload.itemId);
-    return combinationId
-      ? { kind: "action-center", target: { kind: "combination", combinationId } }
-      : undefined;
-  }
 
   const itemId = parsePositiveId(payload.itemId);
   if (!itemId) return undefined;

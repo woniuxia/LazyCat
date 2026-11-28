@@ -70,7 +70,6 @@ async function installTaskBridge(page: Page) {
         return { items: [{ id: 1, name: "张三", createdAt: "", updatedAt: "" }] };
       if (key === "todo:item_list") return { items: todoItems };
       if (key === "follow_up:item_list") return followUpItems;
-      if (key === "action_center:definition_list") return { definitions: [] };
       if (key === "usage:tool_summaries" || key === "usage:summaries") return [];
       return {};
     }

@@ -4,7 +4,7 @@
 
 **Blocked by:** 02
 
-**Status:** open
+**Status:** resolved
 
 ## 改动范围（探查基线，2026-11-28 快照，以实际代码为准）
 
@@ -52,13 +52,29 @@ Rust 编辑：
 
 ## 验收清单
 
-- [ ] `grep -rn "action-center\|actionCenter\|action_center\|actionCombination\|actionBinding\|actionType\|actionDispatch" apps/desktop/src apps/desktop/src-tauri/src` 零命中（`dist*`、`useTodoCrudActions` 之类无关命名需人工确认）
-- [ ] `grep -rn "tool:action-center" apps/desktop/src` 零命中；`contract_tests` 全绿
-- [ ] `git diff` 中 `release_package.rs` 的旧库迁移分支无改动，无任何 `DROP TABLE`
-- [ ] 上线包仍能手动启动打包（面板主路径不受影响）；任务清单创建/编辑/提醒/周期任务等其余能力不变
-- [ ] 全局通知仍能展示任务提醒与关注事项提醒，仅失去动作组合通知
-- [ ] `cargo test`（在 `apps/desktop/src-tauri`）全绿
-- [ ] `pnpm test`、`pnpm typecheck`、`pnpm --filter @lazycat/desktop build:web` 全绿
-- [ ] `git diff --check` 干净
+- [x] `grep -rn "action-center\|actionCenter\|action_center\|actionCombination\|actionBinding\|actionType\|actionDispatch" apps/desktop/src apps/desktop/src-tauri/src` 零命中（`release_package.rs` 旧库迁移及其测试除外，见下）
+- [x] `grep -rn "tool:action-center" apps/desktop/src` 零命中；`contract_tests` 全绿
+- [x] `git diff` 中 `release_package.rs` 的旧库迁移分支无改动，无任何新增 `DROP TABLE`
+- [x] 上线包仍能手动启动打包（面板主路径不受影响）；任务清单创建/编辑/提醒/周期任务等其余能力不变
+- [x] 全局通知仍能展示任务提醒与关注事项提醒，仅失去动作组合通知
+- [ ] `cargo test`（在 `apps/desktop/src-tauri`）全绿 — **未达成**：904 passed / 4 failed，仍为已知的 `release_package_log` 临时目录用例（与 01 基线一致）
+- [x] `pnpm test`、`pnpm typecheck`、`pnpm --filter @lazycat/desktop build:web` 全绿（121 文件 / 1328 用例全通过）
+- [x] `git diff --check` 干净
 
 ## Comments
+
+### 2026-11-28 实施完成（resolved，带 1 项未达成项）
+
+**实际比工单多出的范围（均为删域后的死代码，不删会新增 20 条 dead_code 警告）**：动作中心作为原子动作的宿主，还养着一批只为它存在的“动作目标”适配函数：
+
+- `hosts.rs`：`list_action_targets_with_conn`、`activate_action_target`
+- `browser_profiles.rs`：`decode_action_target`、`build_action_targets`、`list_action_targets_with_conn`、`launch_action_target(_with)` 及 2 个动作目标测试
+- `launcher.rs`：`LauncherActionEntry`、`load_action_entry_with_conn`、`action_entry_availability`、`list/load/launch_action_target*` 整簇
+- `request_forward`：`encode/decode_action_error`、三个 action target 函数、`encode_action_target_error`；`model.rs` 的 `RequestForwardActionError`、`DecodedRequestForwardErrorEnvelope`、`decode_request_forward_error`、`RequestForwardErrorCode::as_str`
+- `usage.rs`：`RESOURCE_ACTION_COMBINATION` 与 `ACTION_RUN` 常量（含白名单条目与对应测试行）
+
+**保留的动作目标测试**：`request_forward_running_is_already_satisfied_without_auto_start_mutation` 改用 `manager.start_loaded_if_needed` 直接验证（保留自动启动与失败重试的覆盖），未删除；只删了完全依赖已移除错误封装的 `request_forward_action_target_failure_uses_structured_error_contract`。
+
+**测试文件处理**：删除动作中心专属用例共 13 个（`GlobalNotificationPopup` 3、`ReleasePackagePanel` 6、`toolCatalog` 1、`useTodoItem` 1 个文件、`useNavigationHandoff` 与 `navigation-handoff` 改为仅验证热点导航），并同步修正 `ReleasePackagePanel.test.ts` 中以 `applyActionDispatchIntent` 为 slice 边界的写法（改为 `retryUploadTargets`）；运行期间 `pnpm test` 从 10 个失败收敛到 **121 文件 / 1328 用例全绿**。
+
+**验证（均实际运行）**：`pnpm typecheck` 两包通过；`build:web` 成功并再生 `components.d.ts`（`ActionCenterPanel`/`ActionCombination*`/`ActionRunHistory` 条目全部消失）；`pnpm test` 全绿；`cargo test` 904 passed / 4 failed（仅剩已用 stash 在 HEAD 复现过的 `release_package_log` 临时目录问题，1014→904 的差额是被移除域自带的用例）；`cargo check --tests` 仅剩 `release_package_log_follow.rs` 的 2 条既有警告；`git diff --check` 干净。

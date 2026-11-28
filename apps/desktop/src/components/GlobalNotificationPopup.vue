@@ -30,18 +30,6 @@
           <h1 class="notification-title">{{ currentTodo.title }}</h1>
         </div>
         <p v-if="currentTodo.body" class="notification-body">{{ currentTodo.body }}</p>
-        <div v-if="currentTodo.action" class="reminder-action-summary">
-          <div class="reminder-action-heading">
-            <span>{{ currentTodo.action.actionLabel }}</span>
-            <strong>{{ currentTodo.action.targetLabel }}</strong>
-          </div>
-          <p v-if="!currentTodo.action.available" class="error-summary">
-            {{ currentTodo.action.unavailableReason || "动作目标不可用" }}
-          </p>
-          <p v-else-if="currentTodo.action.activeDispatchStatus" class="reminder-action-status">
-            {{ todoPrimaryLabel }}
-          </p>
-        </div>
         <div class="notification-footer">
           <span>提醒时间</span><strong>{{ formatFireTime(currentTodo.fireAt) }}</strong>
         </div>
@@ -81,34 +69,16 @@
         </div>
       </section>
 
-      <section
-        v-else-if="currentActionCombination"
-        class="notification-card action-combination-card"
-      >
-        <div class="title-row">
-          <span class="status-badge" :class="`combination-${currentActionCombination.status}`">
-            {{ actionCombinationStatusLabel }}
-          </span>
-          <h1 class="notification-title">{{ currentActionCombination.combinationName }}</h1>
-        </div>
-        <p class="notification-body">{{ actionCombinationCopy.detail }}</p>
-        <p v-if="actionCombinationError" class="error-summary">{{ actionCombinationError }}</p>
-        <ul v-if="currentActionCombination.failedStepLabels.length" class="failed-step-list">
-          <li v-for="label in currentActionCombination.failedStepLabels.slice(0, 3)" :key="label">
-            {{ label }}
-          </li>
-        </ul>
-      </section>
     </main>
 
     <footer v-if="currentTodo" class="popup-actions">
       <button
         class="action-btn action-primary"
         type="button"
-        :disabled="actionPending || todoPrimaryDisabled"
-        @click="runCurrentTodoPrimaryAction"
+        :disabled="actionPending"
+        @click="completeCurrentReminder"
       >
-        {{ todoPrimaryLabel }}
+        完成
       </button>
       <button
         class="action-btn"
@@ -200,24 +170,6 @@
         知道了
       </button>
     </footer>
-    <footer v-else-if="currentActionCombination" class="popup-actions package-actions">
-      <button
-        class="action-btn action-primary"
-        type="button"
-        :disabled="actionPending"
-        @click="openActionCombinationRun"
-      >
-        查看运行记录
-      </button>
-      <button
-        class="action-btn"
-        type="button"
-        :disabled="actionPending"
-        @click="acknowledgeCurrent"
-      >
-        知道了
-      </button>
-    </footer>
   </div>
 </template>
 
@@ -232,7 +184,6 @@ import { APP_EVENTS } from "../bridge/events";
 import { invokeToolByChannel } from "../bridge/tauri";
 import type { GlobalNotification } from "../types/global-notification";
 import {
-  actionCombinationNotificationCopy,
   mergeGlobalNotificationQueue,
   normalizeGlobalNotificationPayload,
   releasePackageNotificationCopy,
@@ -270,9 +221,6 @@ const currentFollowUp = computed(() =>
 const currentPackage = computed(() =>
   currentNotification.value?.kind === "release-package" ? currentNotification.value : null,
 );
-const currentActionCombination = computed(() =>
-  currentNotification.value?.kind === "action-combination" ? currentNotification.value : null,
-);
 const currentIndexLabel = computed(() => `1/${queue.value.length}`);
 const packageCopy = computed(() =>
   currentPackage.value
@@ -301,21 +249,6 @@ const packageProjectEnvironmentTitle = computed(() => {
   return `${currentPackage.value.projectName} · ${environmentLabel}`;
 });
 const packageError = computed(() => summarizeNotificationError(currentPackage.value?.error));
-const actionCombinationCopy = computed(() =>
-  currentActionCombination.value
-    ? actionCombinationNotificationCopy(currentActionCombination.value.status)
-    : { title: "", detail: "" },
-);
-const actionCombinationStatusLabel = computed(() =>
-  currentActionCombination.value?.status === "succeeded"
-    ? "成功"
-    : currentActionCombination.value?.status === "partially_succeeded"
-      ? "部分成功"
-      : "失败",
-);
-const actionCombinationError = computed(() =>
-  summarizeNotificationError(currentActionCombination.value?.error),
-);
 const canOpenDirectory = computed(() =>
   Boolean(
     currentPackage.value?.packageType === "local_archive" &&
@@ -326,7 +259,6 @@ const canOpenDirectory = computed(() =>
 const headerTitle = computed(() => {
   if (currentTodo.value) return "任务提醒";
   if (currentFollowUp.value) return "关注事项复查";
-  if (currentActionCombination.value) return actionCombinationCopy.value.title;
   return packageCopy.value.title;
 });
 const headerSubtitle = computed(() =>
@@ -334,15 +266,11 @@ const headerSubtitle = computed(() =>
     ? formatFireTime(currentTodo.value.fireAt)
     : currentFollowUp.value
       ? `${currentFollowUp.value.dueCount} 项待复查`
-      : currentActionCombination.value
-        ? "动作中心运行结果"
-        : "上线包打包结果",
+      : "上线包打包结果",
 );
 const headerIcon = computed(() => {
   if (currentTodo.value) return AlarmClock;
   if (currentFollowUp.value) return AlarmClock;
-  if (currentActionCombination.value?.status === "failed") return WarningFilled;
-  if (currentActionCombination.value) return CircleCheckFilled;
   if (
     currentPackage.value?.status === "failed" ||
     currentPackage.value?.status === "package_succeeded_upload_failed" ||
@@ -356,19 +284,8 @@ const headerIcon = computed(() => {
 const headerTone = computed(() =>
   currentTodo.value || currentFollowUp.value
     ? "tone-reminder"
-    : `tone-${currentActionCombination.value?.status ?? currentPackage.value?.status ?? "failed"}`,
+    : `tone-${currentPackage.value?.status ?? "failed"}`,
 );
-const todoPrimaryLabel = computed(() => {
-  const action = currentTodo.value?.action;
-  if (!action) return "完成";
-  if (action.activeDispatchStatus === "pending_confirmation") return "打包待确认";
-  if (action.activeDispatchStatus === "running") return "打包进行中";
-  return action.actionLabel || "开始打包";
-});
-const todoPrimaryDisabled = computed(() => {
-  const action = currentTodo.value?.action;
-  return Boolean(action && (!action.available || action.activeDispatchStatus));
-});
 
 function mergeQueue(incoming: GlobalNotification[]) {
   queue.value = mergeGlobalNotificationQueue(queue.value, incoming);
@@ -417,24 +334,6 @@ async function completeCurrentReminder() {
   const item = currentTodo.value;
   if (item) await runAction(() => invoke("reminder_popup_complete", { taskId: item.taskId }));
 }
-async function runCurrentReminderAction() {
-  const item = currentTodo.value;
-  if (!item?.action?.available || item.action.activeDispatchStatus) return;
-  await runAction(() =>
-    invokeToolByChannel("tool:action-center:dispatch", {
-      triggerType: "todo_item",
-      triggerId: String(item.taskId),
-      triggerEventId: String(item.eventId),
-    }).then(() => undefined),
-  );
-}
-async function runCurrentTodoPrimaryAction() {
-  if (currentTodo.value?.action) {
-    await runCurrentReminderAction();
-    return;
-  }
-  await completeCurrentReminder();
-}
 async function dismissCurrentReminder() {
   const item = currentTodo.value;
   if (item) await runAction(() => invoke("reminder_popup_dismiss", { eventId: item.eventId }));
@@ -476,12 +375,6 @@ async function openReleasePackageDirectory() {
     await invokeToolByChannel("tool:system:open-local-path", { path });
   });
 }
-async function openActionCombinationRun() {
-  const runId = currentActionCombination.value?.runId;
-  if (!runId) return;
-  await runAction(() => invoke("global_notification_open_action_run", { runId }));
-}
-
 onMounted(async () => {
   mergeQueue(normalizeGlobalNotificationPayload(window.__LAZYCAT_NOTIFICATION_BOOTSTRAP__));
   delete window.__LAZYCAT_NOTIFICATION_BOOTSTRAP__;
@@ -712,40 +605,6 @@ onBeforeUnmount(() => {
   font-size: 12px;
   line-height: 1.5;
   word-break: break-word;
-}
-.failed-step-list {
-  margin: 0;
-  padding: 0 0 0 18px;
-  color: #52606d;
-  font-size: 12px;
-  line-height: 1.6;
-}
-.reminder-action-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: #f4f7f9;
-}
-.reminder-action-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  color: #52606d;
-  font-size: 12px;
-}
-.reminder-action-heading strong {
-  overflow: hidden;
-  color: #111827;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.reminder-action-status {
-  margin: 0;
-  color: #8a4b08;
-  font-size: 12px;
 }
 .path-box {
   overflow: hidden;

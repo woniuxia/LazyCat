@@ -323,13 +323,7 @@ async function handleHotkeyNavigate(intent: HotkeyNavigationIntent): Promise<voi
 
   if (intent.pendingInput) setPendingToolInput(intent.pendingInput);
 
-  if (intent.focus?.kind === "action-center") {
-    if (intent.focus.target.kind === "run") {
-      navigationHandoff.requestRun(intent.focus.target.runId);
-    } else {
-      navigationHandoff.requestCombination(intent.focus.target.combinationId);
-    }
-  } else if (intent.focus?.kind === "todo") {
+  if (intent.focus?.kind === "todo") {
     const { useTodoNavigation } = await import("./composables/useTodoNavigation");
     useTodoNavigation().requestFocus(intent.focus.itemId);
   } else if (intent.focus?.kind === "follow-up") {
@@ -433,13 +427,6 @@ onMounted(async () => {
   }
   await startNavigationHandoffListeners({
     isRealToolId,
-    onActionCenterDispatch: (request) => {
-      navigationHandoff.setPendingIntent(request);
-      onSelect(request.targetToolId);
-    },
-    onInvalidActionCenterDispatch: () => {
-      ElMessage.error("动作请求的目标工具无效");
-    },
     onHotkeyNavigate: handleHotkeyNavigate,
   });
   try {

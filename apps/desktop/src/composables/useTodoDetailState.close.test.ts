@@ -26,8 +26,6 @@ function createDraft(): TodoItemDraft {
     endValueDate: "",
     endValueCount: 1,
     simple: { frequency: "daily", interval: 1, time: "", weekdays: [1, 2, 3, 4, 5], dayOfMonth: 1 },
-    actionType: null,
-    actionTargetId: null,
   };
 }
 

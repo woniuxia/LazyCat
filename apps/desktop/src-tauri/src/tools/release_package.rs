@@ -568,13 +568,6 @@ fn require_package_type(
     Ok(())
 }
 
-pub(crate) struct ReleasePackageActionTargetRow {
-    pub id: i64,
-    pub label: String,
-    pub available: bool,
-    pub unavailable_reason: Option<String>,
-}
-
 #[derive(Debug)]
 enum GitHead {
     Branch(String),
@@ -1058,16 +1051,6 @@ fn validate_start_confirmation(
             Ok(())
         }
         ReleasePackageEnvironmentKind::Production => Err("生产环境发布需要明确确认".into()),
-    }
-}
-
-fn parse_action_dispatch_id(payload: &Value) -> Result<Option<String>, String> {
-    match payload.get("actionDispatchId") {
-        None => Ok(None),
-        Some(Value::String(value)) if !value.trim().is_empty() => {
-            Ok(Some(value.trim().to_string()))
-        }
-        Some(_) => Err("actionDispatchId must be a non-empty string".into()),
     }
 }
 
@@ -1588,63 +1571,6 @@ fn project_record_open_with_conn(conn: &Connection, payload: &Value) -> Result<V
         ACTION_OPEN,
     )?;
     Ok(json!({ "resourceId": id.to_string(), "summary": summary }))
-}
-
-fn action_target_label(project_name: &str, environment: ReleasePackageEnvironmentKind) -> String {
-    let environment_label = match environment {
-        ReleasePackageEnvironmentKind::Test => "测试环境",
-        ReleasePackageEnvironmentKind::Production => "生产环境",
-    };
-    format!("{project_name} · {environment_label}")
-}
-
-fn action_target_row_from_environment(
-    environment: ReleasePackageEnvironmentConfig,
-) -> ReleasePackageActionTargetRow {
-    ReleasePackageActionTargetRow {
-        id: environment.id,
-        label: action_target_label(&environment.project_name, environment.environment),
-        available: environment.configured,
-        unavailable_reason: (!environment.configured).then(|| "环境配置不完整".to_string()),
-    }
-}
-
-pub(crate) fn list_action_target_rows(
-    conn: &Connection,
-) -> Result<Vec<ReleasePackageActionTargetRow>, String> {
-    let projects = load_project_list_items(conn)?;
-    let mut rows = Vec::with_capacity(projects.len() * 2);
-    for project in projects {
-        for environment in project.environments {
-            rows.push(action_target_row_from_environment(environment));
-        }
-    }
-    Ok(rows)
-}
-
-pub(crate) fn load_action_target_row(
-    conn: &Connection,
-    environment_id: i64,
-) -> Result<Option<ReleasePackageActionTargetRow>, String> {
-    let sql = format!("{ENVIRONMENT_SELECT} WHERE environment.id=?1");
-    let raw = conn
-        .query_row(&sql, [environment_id], raw_environment_from_row)
-        .optional()
-        .map_err(|error| format!("load release package action target failed: {error}"))?;
-    raw.map(|raw| {
-        environment_from_raw(raw)
-            .map(action_target_row_from_environment)
-            .map_err(|_| "上线包项目环境配置不完整".to_string())
-    })
-    .transpose()
-}
-
-#[cfg(test)]
-pub(crate) fn load_action_target_label(
-    conn: &Connection,
-    environment_id: i64,
-) -> Result<Option<String>, String> {
-    Ok(load_action_target_row(conn, environment_id)?.map(|row| row.label))
 }
 
 fn project_create_with_conn(conn: &Connection, payload: &Value) -> Result<Value, String> {
@@ -2454,7 +2380,6 @@ pub fn execute_with_app(
     match action {
         "start" => {
             let environment_id = required_positive_id(payload, "environmentId")?;
-            let action_dispatch_id = parse_action_dispatch_id(payload)?;
             let conn = db_conn()?;
             let project = load_environment(&conn, environment_id)?;
             validate_start_confirmation(project.environment, payload)?;
@@ -2479,7 +2404,6 @@ pub fn execute_with_app(
                             folder_name,
                             overwrite_existing,
                         },
-                        action_dispatch_id,
                     )
                 }
                 ReleaseStartInput::ServerUpload {
@@ -2502,7 +2426,6 @@ pub fn execute_with_app(
                         super::release_package_runtime::RuntimeStartRequest::ServerUpload {
                             deploy_authorization,
                         },
-                        action_dispatch_id,
                     )
                 }
             }
@@ -4657,18 +4580,6 @@ mod tests {
         assert!(confirmation < branch_check);
         assert!(branch_check < runtime_start);
         assert!(branch_check < consume_upload_token);
-    }
-
-    #[test]
-    fn action_dispatch_id_is_optional_but_strict() {
-        assert_eq!(parse_action_dispatch_id(&json!({})).unwrap(), None);
-        assert_eq!(
-            parse_action_dispatch_id(&json!({ "actionDispatchId": "dispatch-1" })).unwrap(),
-            Some("dispatch-1".into())
-        );
-        assert!(parse_action_dispatch_id(&json!({ "actionDispatchId": "" })).is_err());
-        assert!(parse_action_dispatch_id(&json!({ "actionDispatchId": 1 })).is_err());
-        assert!(parse_action_dispatch_id(&json!({ "actionDispatchId": null })).is_err());
     }
 
     #[test]

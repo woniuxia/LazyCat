@@ -99,8 +99,6 @@ export function useTodoDetailState(deps: TodoDetailStateDeps) {
       eventTime: itemDraft.eventTime,
       reminderPresets: normalizeReminderPresets(itemDraft.reminderPresets),
       repeatPreset: itemDraft.repeatPreset,
-      actionType: itemDraft.actionType,
-      actionTargetId: itemDraft.actionTargetId,
       ruleMode: itemDraft.ruleMode,
       timezone: itemDraft.timezone,
       cronExpression: itemDraft.cronExpression.trim(),
@@ -272,8 +270,6 @@ export function useTodoDetailState(deps: TodoDetailStateDeps) {
     itemDraft.simple.time = "";
     itemDraft.simple.weekdays = [1, 2, 3, 4, 5];
     itemDraft.simple.dayOfMonth = 1;
-    itemDraft.actionType = null;
-    itemDraft.actionTargetId = null;
     lastReminderPresetSelection.value = [...itemDraft.reminderPresets];
     editingItemSnapshot.value = null;
     itemDialogMode.value = "create";
@@ -310,8 +306,6 @@ export function useTodoDetailState(deps: TodoDetailStateDeps) {
           itemDraft.cronExpression;
       }
     }
-    itemDraft.actionType = item.actionBinding?.actionType ?? null;
-    itemDraft.actionTargetId = item.actionBinding?.targetId ?? null;
   }
 
   async function enterEditMode(item?: TodoItem | null, options: { focusTitle?: boolean } = {}) {
@@ -329,8 +323,7 @@ export function useTodoDetailState(deps: TodoDetailStateDeps) {
       target.assignees.length > 0 ||
       !!target.eventAt ||
       effectiveReminderPresets(target.reminderPresets).length > 0 ||
-      hasRepeatRule(target) ||
-      !!target.actionBinding;
+      hasRepeatRule(target);
     markDraftBaseline();
     if (options.focusTitle !== false) {
       await focusTitleInputWhenActive("edit", "edit_item");

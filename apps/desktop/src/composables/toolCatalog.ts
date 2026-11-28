@@ -28,7 +28,6 @@ const SIDEBAR_ITEMS: SidebarItem[] = [
         { id: "todo", name: "任务清单", desc: "任务与周期事件管理" },
         { id: "follow-up", name: "关注事项", desc: "外部进展与复查计划" },
         { id: "release-package", name: "上线包打包", desc: "按项目构建前后端并归档上线产物" },
-        { id: "action-center", name: "动作中心", desc: "组合并一键运行常用开发动作" },
         {
           id: "test-email-assistant",
           name: "测试邮件助手",

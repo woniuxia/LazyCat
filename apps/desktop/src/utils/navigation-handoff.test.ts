@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { HotkeyNavigatePayload } from "./hotkeyNavigate";
-import { normalizeActionDispatchRequest, resolveHotkeyNavigation } from "./navigation-handoff";
+import { resolveHotkeyNavigation } from "./navigation-handoff";
 
 const isRealToolId = (toolId: string) =>
-  new Set(["action-center", "formatter", "todo", "data-dictionary"]).has(toolId);
+  new Set(["formatter", "todo", "data-dictionary"]).has(toolId);
 
 function hotkey(overrides: Partial<HotkeyNavigatePayload> = {}): HotkeyNavigatePayload {
   return {
@@ -16,31 +16,6 @@ function hotkey(overrides: Partial<HotkeyNavigatePayload> = {}): HotkeyNavigateP
 }
 
 describe("navigation handoff", () => {
-  it("validates action-center requests before they enter pending state", () => {
-    expect(
-      normalizeActionDispatchRequest(
-        {
-          dispatchId: "dispatch-1",
-          actionType: "release_package.run",
-          targetToolId: "formatter",
-          targetId: "42",
-        },
-        isRealToolId,
-      ),
-    ).toEqual({
-      dispatchId: "dispatch-1",
-      actionType: "release_package.run",
-      targetToolId: "formatter",
-      targetId: "42",
-    });
-    expect(
-      normalizeActionDispatchRequest(
-        { dispatchId: "dispatch-2", targetToolId: "unknown", targetId: "1" },
-        isRealToolId,
-      ),
-    ).toBeNull();
-  });
-
   it("resolves focus and prefill from one hotkey intent", () => {
     expect(
       resolveHotkeyNavigation(

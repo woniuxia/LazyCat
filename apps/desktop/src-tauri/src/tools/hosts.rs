@@ -53,24 +53,6 @@ pub fn execute(action: &str, payload: &Value) -> Result<Value, String> {
     }
 }
 
-pub(crate) fn list_action_targets_with_conn(
-    conn: &Connection,
-) -> Result<Vec<(String, String)>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, name FROM hosts_profiles
-             ORDER BY enabled DESC, sort_order ASC, id ASC",
-        )
-        .map_err(|error| format!("查询 Hosts 动作目标失败: {error}"))?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?.to_string(), row.get(1)?))
-        })
-        .map_err(|error| format!("查询 Hosts 动作目标失败: {error}"))?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("读取 Hosts 动作目标失败: {error}"))
-}
-
 pub(crate) fn load_action_target_with_conn(
     conn: &Connection,
     id: i64,
@@ -94,26 +76,6 @@ fn validate_hosts_activation_content(content: &str) -> Result<(), String> {
     } else {
         Ok(())
     }
-}
-
-pub(crate) fn activate_action_target(target_id: &str) -> Result<bool, String> {
-    let id = target_id
-        .parse::<i64>()
-        .ok()
-        .filter(|id| *id > 0)
-        .ok_or_else(|| format!("Hosts 动作目标 ID 无效: {target_id}"))?;
-    let conn = db_conn()?;
-    let (profile_name, content) = load_action_target_with_conn(&conn, id)?
-        .ok_or_else(|| format!("Hosts 动作目标不存在: {target_id}"))?;
-    validate_hosts_activation_content(&content)?;
-    let current = fs::read_to_string(system_hosts_path())
-        .map_err(|error| format!("read hosts failed: {error}"))?;
-    if normalized_hosts_content_matches(&current, &content) {
-        return Ok(false);
-    }
-
-    activate_hosts_profile(&conn, &profile_name, &content, EnabledProfile::Id(id))?;
-    Ok(true)
 }
 
 fn hosts_save(payload: &Value) -> Result<Value, String> {

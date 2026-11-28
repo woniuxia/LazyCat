@@ -1,13 +1,11 @@
 use std::collections::HashSet;
 
-use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::helpers::db_conn;
 use model::{
-    decode_request_forward_error, encode_request_forward_error,
-    encode_request_forward_error_with_code, RequestForwardActionError, RequestForwardErrorCode,
+    encode_request_forward_error, encode_request_forward_error_with_code, RequestForwardErrorCode,
     RuleWriteInput,
 };
 use runtime::LifecycleRepository;
@@ -67,14 +65,6 @@ pub fn encode_preflight_task_error(message: &str) -> String {
     )
 }
 
-pub(crate) fn encode_action_error(message: &str, state: &str) -> String {
-    encode_request_forward_error(message, state)
-}
-
-pub(crate) fn decode_action_error(encoded: &str) -> Option<RequestForwardActionError> {
-    decode_request_forward_error(encoded)
-}
-
 struct DatabaseLifecycleRepository;
 
 impl LifecycleRepository for DatabaseLifecycleRepository {
@@ -92,71 +82,6 @@ pub fn initialize_manager() -> Result<(), String> {
     // 工具分发当前是同步全局入口；进程级唯一 runtime 避免每个 action 都耦合 AppHandle。
     let _ = runtime::global_manager();
     Ok(())
-}
-
-pub(crate) fn list_action_targets_with_conn(
-    conn: &Connection,
-) -> Result<Vec<(String, String)>, String> {
-    let mut stmt = conn
-        .prepare("SELECT id, name FROM request_forward_rules ORDER BY id ASC")
-        .map_err(|error| format!("查询请求转发动作目标失败: {error}"))?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?.to_string(), row.get(1)?))
-        })
-        .map_err(|error| format!("查询请求转发动作目标失败: {error}"))?;
-    rows.collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("读取请求转发动作目标失败: {error}"))
-}
-
-pub(crate) fn load_action_target_with_conn(
-    conn: &Connection,
-    id: i64,
-) -> Result<Option<String>, String> {
-    conn.query_row(
-        "SELECT name FROM request_forward_rules WHERE id = ?1",
-        [id],
-        |row| row.get(0),
-    )
-    .optional()
-    .map_err(|error| format!("读取请求转发动作目标失败: {error}"))
-}
-
-fn start_action_target_with_conn_and_manager(
-    conn: &Connection,
-    manager: &runtime::RuntimeManager,
-    target_id: &str,
-) -> Result<bool, String> {
-    let id = target_id
-        .parse::<i64>()
-        .ok()
-        .filter(|id| *id > 0)
-        .ok_or_else(|| format!("请求转发动作目标 ID 无效: {target_id}"))
-        .map_err(|message| encode_action_target_error(manager, target_id, &message))?;
-    manager
-        .start_loaded_if_needed(id, || repository::get_with_conn(conn, id))
-        .map_err(|message| encode_action_target_error(manager, target_id, &message))
-}
-
-fn encode_action_target_error(
-    manager: &runtime::RuntimeManager,
-    target_id: &str,
-    message: &str,
-) -> String {
-    let state = target_id
-        .parse::<i64>()
-        .ok()
-        .filter(|id| *id > 0)
-        .map(|id| manager.status(id).state)
-        .unwrap_or(runtime::RuntimeState::Stopped);
-    encode_action_error(message, state.as_str())
-}
-
-pub(crate) fn start_action_target(target_id: &str) -> Result<bool, String> {
-    let manager = runtime::global_manager();
-    let conn =
-        db_conn().map_err(|message| encode_action_target_error(manager, target_id, &message))?;
-    start_action_target_with_conn_and_manager(&conn, manager, target_id)
 }
 
 pub fn restore_auto_start_rules() -> Result<Vec<RestoreResult>, String> {
@@ -1046,19 +971,13 @@ mod tests {
 
         let runner = Arc::new(ActionTargetRunner::default());
         let manager = RuntimeManager::new(runner.clone());
-        assert!(super::start_action_target_with_conn_and_manager(
-            &conn,
-            &manager,
-            &rule.id.to_string(),
-        )
-        .unwrap());
+        assert!(manager
+            .start_loaded_if_needed(rule.id, || repository::get_with_conn(&conn, rule.id))
+            .unwrap());
         assert_eq!(manager.status(rule.id).state, RuntimeState::Running);
-        assert!(!super::start_action_target_with_conn_and_manager(
-            &conn,
-            &manager,
-            &rule.id.to_string(),
-        )
-        .unwrap());
+        assert!(!manager
+            .start_loaded_if_needed(rule.id, || repository::get_with_conn(&conn, rule.id))
+            .unwrap());
         assert_eq!(runner.starts.load(Ordering::SeqCst), 1);
         assert!(
             !repository::get_with_conn(&conn, rule.id)
@@ -1076,12 +995,9 @@ mod tests {
             .start_loaded(rule.id, || repository::get_with_conn(&conn, rule.id))
             .is_err());
         assert_eq!(retry_manager.status(rule.id).state, RuntimeState::Failed);
-        assert!(super::start_action_target_with_conn_and_manager(
-            &conn,
-            &retry_manager,
-            &rule.id.to_string(),
-        )
-        .unwrap());
+        assert!(retry_manager
+            .start_loaded_if_needed(rule.id, || repository::get_with_conn(&conn, rule.id))
+            .unwrap());
         assert_eq!(retry_manager.status(rule.id).state, RuntimeState::Running);
         assert_eq!(retry_runner.starts.load(Ordering::SeqCst), 2);
         assert!(
@@ -1092,27 +1008,6 @@ mod tests {
         retry_manager
             .stop_loaded(rule.id, || repository::get_with_conn(&conn, rule.id))
             .unwrap();
-    }
-
-    #[test]
-    fn request_forward_action_target_failure_uses_structured_error_contract() {
-        let mut conn = test_conn();
-        let rule = repository::create_with_conn(&mut conn, http_input()).unwrap();
-        let runner = Arc::new(ActionTargetRunner::default());
-        runner.fail_next.store(true, Ordering::SeqCst);
-        let manager = RuntimeManager::new(runner);
-
-        let encoded =
-            super::start_action_target_with_conn_and_manager(&conn, &manager, &rule.id.to_string())
-                .unwrap_err();
-        let decoded: serde_json::Value =
-            serde_json::from_str(&encoded).expect("action target error envelope");
-
-        assert_eq!(decoded["marker"], "lazycat.request_forward.error");
-        assert_eq!(decoded["version"], 1);
-        assert_eq!(decoded["code"], "unknown");
-        assert_eq!(decoded["message"], "expected start failure");
-        assert_eq!(decoded["state"], "failed");
     }
 
     #[test]

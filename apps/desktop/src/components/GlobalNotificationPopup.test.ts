@@ -5,13 +5,6 @@ const source = readFileSync(new URL("./GlobalNotificationPopup.vue", import.meta
 const mainSource = readFileSync(new URL("../main.ts", import.meta.url), "utf8");
 
 describe("GlobalNotificationPopup", () => {
-  it("renders action combination results and opens the exact run", () => {
-    expect(source).toContain('currentNotification.value?.kind === "action-combination"');
-    expect(source).toContain("currentActionCombination.failedStepLabels.slice(0, 3)");
-    expect(source).toContain('invoke("global_notification_open_action_run", { runId })');
-    expect(source).toContain("查看运行记录");
-  });
-
   it("mounts a generic notification view and deduplicated queue", () => {
     expect(mainSource).toContain('currentView === "global-notification"');
     expect(mainSource).toContain('import("./GlobalNotificationApp")');
@@ -24,22 +17,6 @@ describe("GlobalNotificationPopup", () => {
     expect(source).toContain('invoke("reminder_popup_complete"');
     expect(source).toContain('invoke("reminder_popup_dismiss"');
     expect(source).toContain('invoke("reminder_popup_snooze"');
-  });
-
-  it("dispatches an available Todo action from the reminder event", () => {
-    expect(source).toContain("开始打包");
-    expect(source).toContain("runCurrentReminderAction");
-    expect(source).toContain('"tool:action-center:dispatch"');
-    expect(source).toContain('triggerType: "todo_item"');
-    expect(source).toContain("triggerId: String(item.taskId)");
-    expect(source).toContain("triggerEventId: String(item.eventId)");
-  });
-
-  it("disables active or unavailable reminder actions with an explicit reason", () => {
-    expect(source).toContain("打包待确认");
-    expect(source).toContain("打包进行中");
-    expect(source).toContain("unavailableReason");
-    expect(source).toContain("todoPrimaryDisabled");
   });
 
   it("exposes package page, directory, and acknowledge actions", () => {
