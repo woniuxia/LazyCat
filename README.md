@@ -5,18 +5,18 @@
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2B-0078D4.svg)
 ![Stack](https://img.shields.io/badge/stack-Tauri%202%20%2B%20Vue%203-42b883.svg)
 
-> 面向开发者的离线效率工作台 -- 51 个工具 + 3 套离线手册，配套 Spotlight 全局搜索、富文本笔记，开箱即用、数据不出机。
+> 面向开发者的离线效率工作台 -- 48 个工具，配套 Spotlight 全局搜索、富文本笔记，开箱即用、数据不出机。
 
 ## 为什么是 Lazycat
 
 - **纯离线执行**：所有工具本地运行，不依赖外部 API、无 CDN 运行时依赖
 - **数据本地优先**：用户数据写入本地 SQLite，不上传云端
-- **一站式集成**：覆盖编码、加密、转换、网络、文件、时间、离线手册等常见研发流程
+- **一站式集成**：覆盖编码、加密、转换、网络、文件、时间等常见研发流程
 - **轻量桌面架构**：Tauri 2 + Rust 后端，启动快、占用低
 - **可定制工作台**：支持收藏、搜索、快捷启动、菜单显隐、快捷键等个性化配置
 - **效率增强**：Spotlight 全局搜索、富文本笔记，把零散工具串成工作流
 
-项目完全开源，核心能力与数据流透明可审计，欢迎按自己的工作流扩展工具、面板或离线手册。
+项目完全开源，核心能力与数据流透明可审计，欢迎按自己的工作流扩展工具或面板。
 
 ## 下载与安装
 
@@ -79,12 +79,11 @@ Todo 描述基于 TipTap，支持图片粘贴、附件引用、文件路径标�
 
 ### 更多工具（7）
 
-| 工具     | 说明                                                                   |
-| -------- | ---------------------------------------------------------------------- |
-| 代码片段 | 代码片段收藏与管理                                                     |
-| 快捷启动 | 常用程序快速启动与管理                                                 |
-| 任务清单 | 任务与周期事件管理                                                     |
-| 收纳箱   | 后台剪贴板收件箱与历史整理                                             |
+| 工具     | 说明                   |
+| -------- | ---------------------- |
+| 代码片段 | 代码片段收藏与管理     |
+| 快捷启动 | 常用程序快速启动与管理 |
+| 任务清单 | 任务与周期事件管理     |
 
 ### 编解码（5）
 
@@ -128,17 +127,17 @@ Todo 描述基于 TipTap，支持图片粘贴、附件引用、文件路径标�
 
 ### 网络与系统（10）
 
-| 工具         | 说明                              |
-| ------------ | --------------------------------- |
-| IP/端口连通  | TCP 与 HTTP 连通性测试            |
-| DNS 查询     | 域名解析与记录查询                |
-| Hosts 管理   | 多配置保存与切换                  |
-| 端口占用     | 端口占用与进程分析                |
-| 环境检测     | 检测 Node 与 Java 版本            |
-| Nginx 助手   | 多类型反代配置生成与实时校验      |
-| 快捷键检测   | 全局快捷键冲突检测                |
-| HTTP 状态码  | HTTP 状态码速查与说明             |
-| chmod 计算器 | Linux 文件权限数字/符号互转       |
+| 工具         | 说明                         |
+| ------------ | ---------------------------- |
+| IP/端口连通  | TCP 与 HTTP 连通性测试       |
+| DNS 查询     | 域名解析与记录查询           |
+| Hosts 管理   | 多配置保存与切换             |
+| 端口占用     | 端口占用与进程分析           |
+| 环境检测     | 检测 Node 与 Java 版本       |
+| Nginx 助手   | 多类型反代配置生成与实时校验 |
+| 快捷键检测   | 全局快捷键冲突检测           |
+| HTTP 状态码  | HTTP 状态码速查与说明        |
+| chmod 计算器 | Linux 文件权限数字/符号互转  |
 
 ### 文件与媒体（3）
 
@@ -156,14 +155,6 @@ Todo 描述基于 TipTap，支持图片粘贴、附件引用、文件路径标�
 | Cron 工具  | Cron 表达式生成与预览  |
 | 日期计算器 | 日期间隔与日期加减计算 |
 
-### 离线手册（3）
-
-| 手册         | 说明                        |
-| ------------ | --------------------------- |
-| Vue 3 手册   | Vue 3 中文开发手册          |
-| Element Plus | Element Plus 组件文档       |
-| JavaScript   | MDN JavaScript 中文参考手册 |
-
 ## 技术栈
 
 | 层级     | 技术                                                       |
@@ -179,11 +170,10 @@ Todo 描述基于 TipTap，支持图片粘贴、附件引用、文件路径标�
 
 ```text
 apps/desktop/              Tauri 桌面端
-  src/                     Vue 渲染层（54 个面板组件）
+  src/                     Vue 渲染层（工具面板与对话框组件）
     rich/                  TipTap 富文本支持层（extensions / legacy / data-dir）
-  src-tauri/               Rust 后端（42 个工具域模块）
+  src-tauri/               Rust 后端（39 个工具域模块）
 packages/formatters/       Prettier standalone 格式化
-resources/manuals/         离线手册（Vue 3、Element Plus、MDN JS）
 resources/regex-library/   内置正则模板
 resources/hotkey-library/  快捷键库资源
 scripts/                   构建与发布脚本
@@ -200,17 +190,17 @@ pnpm install
 pnpm dev
 ```
 
-| 命令                                  | 说明                                                                       |
-| ------------------------------------- | -------------------------------------------------------------------------- |
-| `pnpm dev`                            | 启动开发模式（Tauri dev）                                                  |
-| `pnpm typecheck`                      | 全工作区 TypeScript 类型检查                                               |
-| `pnpm build`                          | 构建全部 packages + 桌面端                                                 |
-| `pnpm test`                           | 运行全部单元测试                                                           |
-| `pnpm test:e2e`                       | 运行端到端测试                                                             |
-| `pnpm package:win`                    | 本地构建 lite portable zip 和 SHA256，不上传 GitHub                        |
-| `pnpm build:win`                      | 构建 Windows NSIS 安装包                                                   |
-| `pnpm build:portable`                 | 构建 Windows 便携版                                                        |
-| `pnpm release:win -- -Tag vX.Y.Z`     | 默认构建 lite portable、生成 SHA256、推送 tag 并上传 GitHub Release        |
+| 命令                                  | 说明                                                                             |
+| ------------------------------------- | -------------------------------------------------------------------------------- |
+| `pnpm dev`                            | 启动开发模式（Tauri dev）                                                        |
+| `pnpm typecheck`                      | 全工作区 TypeScript 类型检查                                                     |
+| `pnpm build`                          | 构建全部 packages + 桌面端                                                       |
+| `pnpm test`                           | 运行全部单元测试                                                                 |
+| `pnpm test:e2e`                       | 运行端到端测试                                                                   |
+| `pnpm package:win`                    | 本地构建 lite portable zip 和 SHA256，不上传 GitHub                              |
+| `pnpm build:win`                      | 构建 Windows NSIS 安装包                                                         |
+| `pnpm build:portable`                 | 构建 Windows 便携版                                                              |
+| `pnpm release:win -- -Tag vX.Y.Z`     | 默认构建 lite portable、生成 SHA256、推送 tag 并上传 GitHub Release              |
 | `pnpm release:all:win -- -Tag vX.Y.Z` | 构建 lite/full 安装包与 lite 便携包、生成 SHA256、推送 tag 并上传 GitHub Release |
 
 ## 参与贡献

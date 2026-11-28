@@ -6,7 +6,6 @@
 
 ## 目录
 
-- [2026-07-26：外部动作在线程启动前关联运行](#2026-07-26外部动作在线程启动前关联运行)
 - [固定环境使用稳定环境 ID](#固定环境使用稳定环境-id)
 - [生产构建分支由后端强制校验](#生产构建分支由后端强制校验)
 - [构建与归档是两阶段提交](#构建与归档是两阶段提交)
@@ -24,30 +23,6 @@
 - [远端目标使用完整替换事务](#远端目标使用完整替换事务)
 - [前端目录使用 tar.gz 单包传输](#前端目录使用-targz-单包传输)
 - [本地归档与服务器上传是互斥类型](#本地归档与服务器上传是互斥类型)
-
-## 2026-07-26：外部动作在线程启动前关联运行
-
-**场景**：动作中心确认请求复用上线包现有确认链启动打包，并需要在打包结束后收口 dispatch 和上游 Todo。
-
-**问题**：若 worker 启动后才关联 `dispatchId + runId`，快速失败可能先产生终态，留下永久 `running` 或待确认 dispatch；若在多个分支分别回写，部分成功、上传失败和取消容易映射不一致。
-
-**解决**：后端 `start` 严格解析可选 `actionDispatchId`，占用运行槽后、`thread::spawn` 前校验动作、目标和状态并关联 run；关联失败释放运行槽且不启动命令。所有原始终态在统一 `emit_terminal_result` 中、状态事件和通知发出前回写动作中心。
-
-**关键点**：只有 `succeeded` 映射成功并自动完成 Todo；`partially_succeeded`、`package_succeeded_upload_failed` 和 `failed` 都映射失败，`cancelled` 映射取消。普通手动打包没有 external run 关联，保持原通知和重试行为。动作中心只保存环境 ID，不接收 SSH 配置、密码或 Vault 秘密。
-
-**涉及文件**：
-
-- `apps/desktop/src-tauri/src/tools/release_package.rs`
-- `apps/desktop/src-tauri/src/tools/release_package_runtime.rs`
-- `apps/desktop/src-tauri/src/tools/action_center/dispatches.rs`
-
-**验证**：
-
-- `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml release_package -- --nocapture`
-- `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml action_center -- --nocapture`
-- `pnpm --filter @lazycat/desktop test -- src/components/ReleasePackagePanel.test.ts src/utils/releasePackage.test.ts`
-
-**使用次数**：0
 
 ## 固定环境使用稳定环境 ID
 
@@ -94,7 +69,6 @@
 **验证**：
 
 - `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml release_package -- --nocapture`
-- `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml action_center -- --nocapture`
 - `pnpm --filter @lazycat/desktop test -- src/utils/globalNotification.test.ts src/components/GlobalNotificationPopup.test.ts`
 
 **使用次数**：0
@@ -103,7 +77,7 @@
 
 服务器上传的执行顺序固定为远端文件提交、上传后命令、HTTP 健康检查。健康检查配置属于环境快照；启用时只有 HTTP 2xx 视为成功，首次失败后按固定 10 秒间隔重试，最大重试次数不包含首次请求。等待过程必须响应现有取消信号。
 
-健康检查耗尽后使用独立终态 `deployed_health_check_failed`，提示“已部署但是验证失败”。该状态不得回滚已提交文件，不得创建上传或命令重试令牌；动作中心将其映射为失败且不自动完成 Todo。上传重试成功和上传后命令重试成功后也必须执行同一环境快照中的健康检查。
+健康检查耗尽后使用独立终态 `deployed_health_check_failed`，提示“已部署但是验证失败”。该状态不得回滚已提交文件，不得创建上传或命令重试令牌。上传重试成功和上传后命令重试成功后也必须执行同一环境快照中的健康检查。
 
 ## 上传前必须完成真实预检
 

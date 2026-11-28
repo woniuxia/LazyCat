@@ -4,7 +4,7 @@
 
 **Blocked by:** 01、02、03
 
-**Status:** open
+**Status:** resolved
 
 ## 改动范围（探查基线，2026-11-28 快照，以实际代码为准）
 
@@ -34,11 +34,21 @@
 
 ## 验收清单
 
-- [ ] `grep -rn "动作中心\|收纳箱\|离线手册\|action-center\|manual-vue3" README.md CONTEXT.md process.md AGENTS.md docs/` 仅命中 ADR 0014 与历史 plan/spec
-- [ ] `docs/experience/README.md`、`AGENTS.md`、`process.md` 中指向 `vault.md` / `resources.md` 的链接均可达，无指向已删文件的死链
-- [ ] `docs/experience/architecture.md` 不再出现「Inbox 剪贴板采集仍在用」之类已失效警告，示例路径均指向存在的文件
-- [ ] 5 份功能专属设计文档已删除，且全仓无指向它们的残留引用
-- [ ] ADR 0014 含动机、8 项决策、数据保留决定、平移与不动的迁移分支
-- [ ] `git diff --check` 干净
+- [x] `grep -rn "动作中心\|收纳箱\|离线手册\|action-center\|manual-vue3" README.md CONTEXT.md process.md AGENTS.md docs/` 仅命中 ADR 0014、architecture.md 的“已移除”注记、迁移审计指向 ADR-0014 的三行、以及历史 plan/spec
+- [x] `docs/experience/README.md`、`AGENTS.md`、`process.md` 中指向 `vault.md` / `resources.md` 的链接均可达，无指向已删文件的死链（脚本核查 33 个 md 文件全部通过）
+- [x] `docs/experience/architecture.md` 不再出现「Inbox 剪贴板采集仍在用」之类已失效警告，示例路径均指向存在的文件
+- [x] 5 份功能专属设计文档已删除，且全仓无指向它们的残留引用
+- [x] ADR 0014 含动机、8 项决策、数据保留决定、平移与不动的迁移分支
+- [x] `git diff --check` 干净
 
 ## Comments
+
+### 2026-11-28 实施完成（resolved）
+
+**文档清单**：新建 ADR 0014；删 5 份功能专属 plan/spec；`vault-and-inbox.md` → `vault.md`（去 Inbox 两节，保留卡片的会话级描述）；`manuals-and-resources.md` → `resources.md`（去「离线手册接入」，并在「运行时资源必须离线可用」补上打包资源映射与 `$required` 闸门的提醒）；`architecture.md` 删动作中心那条经验、关键词表去 `动作中心`/`dispatch`、重写「完整删除跨层功能」的现状并补上“删域后适配层会变成成片 dead_code”的教训；README 工具数按 catalog 实际值改为 48、目录结构里 Rust 域改为 39（`contract_tests::DOMAINS` 实数）、删离线手册分组与 `resources/manuals` 行；`CONTEXT.md:203` 的标签页缓存契约改为不点名具体工具；AGENTS/process 经验索引改指 `vault.md` / `resources.md`；`docs/experience/README.md` 迁移审计表的 3 行（079/080/097）改指 ADR 0014 并标为 removed。
+
+**工单之外的两处必要清理**：`docs/experience/release-package.md` 中「外部动作在线程启动前关联运行」整节、`docs/experience/todo.md` 中「事项与动作绑定必须同事务」整节——两者描述的都是已不存在的机制，保留会直接误导后续实现。
+
+**验证**：链接核查脚本对所有变更过的 md（README/AGENTS/process/CONTEXT/docs/experience/docs/adr，共 33 个文件）逐条解析相对链接，**全部可达**；`prettier --check` 仅 `windows-build-and-release.md`（本期未改）有既有格式问题；`git diff --check` 干净。
+
+**未动**：CHANGELOG（据 ADR 0014 留痕）；历史 plan/spec 中的零散提及；`CONTEXT.md` 中用户在本次任务前已存在的「内网智能增强」词条（提交时用 index 隔离，未带入本提交）。

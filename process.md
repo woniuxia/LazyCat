@@ -22,10 +22,10 @@
 | 请求转发、预检、运行态、日志、恢复                                        | [request-forward.md](docs/experience/request-forward.md)                     |
 | 上线包、归档、并行目标、终态                                              | [release-package.md](docs/experience/release-package.md)                     |
 | Windows、portable、NSIS、WebView2、Release                                | [windows-build-and-release.md](docs/experience/windows-build-and-release.md) |
-| Vault、Inbox、剪贴板采集                                                  | [vault-and-inbox.md](docs/experience/vault-and-inbox.md)                     |
-| 离线手册、资源、本地预览、壁纸                                            | [manuals-and-resources.md](docs/experience/manuals-and-resources.md)         |
-| Agent 技能、只读边界、计划、续作、交接、主动提交、验证、dirty worktree    | [engineering-workflow.md](docs/agents/engineering-workflow.md)              |
-| JSON 树、Base64、片段、SQL 生成                                       | [other-tools.md](docs/experience/other-tools.md)                             |
+| Vault、会话、空闲锁                                                       | [vault.md](docs/experience/vault.md)                                         |
+| 离线资源、本地预览、壁纸                                                  | [resources.md](docs/experience/resources.md)                                 |
+| Agent 技能、只读边界、计划、续作、交接、主动提交、验证、dirty worktree    | [engineering-workflow.md](docs/agents/engineering-workflow.md)               |
+| JSON 树、Base64、片段、SQL 生成                                           | [other-tools.md](docs/experience/other-tools.md)                             |
 
 完整迁移对账见 [docs/experience/README.md](docs/experience/README.md)。
 

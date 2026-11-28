@@ -2,7 +2,7 @@
 
 适用范围：产品边界、跨前后端结构、IPC、Tauri 窗口能力、工具接入、数据库迁移、富文本、数据目录、模块拆分和删除功能。
 
-关键词：`产品边界`、`IPC`、`Tauri capabilities`、`SQLite migration`、`结构治理`、`动作中心`、`dispatch`、`usage`、`Spotlight 排序`、`attachments`、`数据目录`
+关键词：`产品边界`、`IPC`、`Tauri capabilities`、`SQLite migration`、`结构治理`、`usage`、`Spotlight 排序`、`attachments`、`数据目录`
 
 ## 目录
 
@@ -38,30 +38,6 @@ API 调试和数据库工作台曾在短期内快速扩张，随后因维护投�
 **对话证据**：2026-06-30 的旧库索引顺序问题和 2026-07-29 的 `output_root` 缺列问题均发生在真实旧库启动路径。
 
 **使用次数**：0
-
-## 2026-07-26：跨工具动作使用注册表、适配器与派发状态机
-
-**场景**：Todo、提醒等触发源需要启动上线包、开发环境或浏览器身份等其他工具能力。
-
-**问题**：若触发源直接保存目标工具配置、拼装执行参数或调用内部实现，会形成配置双重真值，绕过目标工具已有的确认、安全和运行态约束。
-
-**解决**：动作中心只注册可信动作定义，保存 `trigger + actionType + targetId` 通用绑定，并用 dispatch 状态机跟踪一次执行；组合动作使用代码注册的原子动作和持久化目标引用，配置、步骤快照与运行事实分离。前端通过独立 intent 导航到目标工具，不复用剪贴板或页面草稿状态。
-
-**关键点**：动作定义来自代码注册表，不允许数据库注入任意命令；串行和并行只作为组合级模式，单步失败独立收口；数据库活动运行唯一索引是全局单运行真值，事件只用于刷新。目标适配器必须复用 Hosts、浏览器身份和请求转发的真实状态与执行链，不能复制配置或通过前端 IPC 自调用；动作中心只持有目标引用、运行关联和结果，不复制目标配置或秘密。
-
-**涉及文件**：
-
-- `apps/desktop/src-tauri/src/tools/action_center/`
-- `apps/desktop/src/composables/useActionDispatchIntent.ts`
-- `apps/desktop/src/types/action-center.ts`
-
-**验证**：
-
-- `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml action_center -- --nocapture`
-- `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml contract_tests -- --nocapture`
-- `pnpm --filter @lazycat/desktop test -- src/composables/useActionDispatchIntent.test.ts`
-
-**使用次数**：1（2026-07-26）
 
 ## 2026-07-30：使用统计与 Spotlight 排序使用统一事实源
 
@@ -176,7 +152,7 @@ API 调试和数据库工作台曾在短期内快速扩张，随后因维护投�
 
 **处理**：按“入口 → 注册 → IPC/command → 后端模块 → 依赖与锁文件 → 当前文档”闭环删除，并先建立精确标识集合，避免误删同名但不同域的能力。
 
-**现状**：旧 Npcap/PCAP 抓包工具已移除；QuickCapture、Inbox 剪贴板采集、请求转发 HTTP 内容采集等名称相近的能力仍有效，不能按 `capture` 关键词批量清理。
+**现状**：旧 Npcap/PCAP 抓包工具、番茄钟与桌面挂件、动作中心、收纳箱（Inbox）与离线手册均已移除；QuickCapture、请求转发 HTTP 内容采集等名称相近的能力仍有效，不能按 `capture` 关键词批量清理。删域后残留的、只为该域存在的适配层（如各工具的 action target 函数簇）要一并清掉，否则会在 `cargo check` 里变成成片 `dead_code` 警告。
 
 **使用次数**：0
 
