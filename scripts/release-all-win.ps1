@@ -134,7 +134,10 @@ function New-Zip {
     Remove-Item -Force $ZipPath
   }
 
-  if (Get-Command 7z -ErrorAction SilentlyContinue) {
+  # WindowsApps 下的 7z.exe 是 Microsoft Store 应用执行别名，无界面/远程会话里
+  # 启动会报“The file cannot be accessed by the system”；此时回退到内建压缩。
+  $sevenZip = Get-Command 7z -ErrorAction SilentlyContinue
+  if ($sevenZip -and $sevenZip.Source -notlike '*\WindowsApps\*') {
     Push-Location $SourceDir
     try {
       & 7z a -tzip $ZipPath "*"

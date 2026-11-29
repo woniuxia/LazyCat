@@ -271,6 +271,7 @@ impl RuntimeManager {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn start_loaded_if_needed(
         &self,
         rule_id: i64,
