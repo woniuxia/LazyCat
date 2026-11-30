@@ -27,6 +27,7 @@ Effort: `.scratch/llm-feature-opportunities/`
 - [内网 vLLM 能力边界与 OpenAI 兼容接口事实](issues/01-vllm-openai-capability.md)：兼容 SSE 流式；结构化输出统一为 `structured_outputs`（旧 `guided_json` 已废弃）且只保证语法合法；工具调用需服务端开启。任务可靠性：分类/简单抽取/常用语言改写 7B 级可靠，复杂嵌套抽取/跨文件代码解释需 14B+，日志分析与 nginx/cron/正则生成不可靠、需校验回路。
 - [开发者工具集成 LLM 的功能形态扫描](issues/02-devtools-llm-patterns.md)：10 类嵌入形态；「本地/内网端点可配」已是事实标配（JetBrains、DBeaver、TablePlus、PowerToys、Raycast 等），唯一例外 Postman 云托管；解释选中/报错、提交信息生成、上下文改写最稳无移除案例；AI 生成测试/文档有收缩先例（Postman、Insomnia）。
 - [LazyCat 工具面增强机会扫描](issues/03-lazycat-tool-opportunities.md)：22 条候选（18 条增强现有 + 4 条新工具）；排前高价值：上线包日志失败归纳、正则中文描述→表达式、异常堆栈非标格式识别、访问链路诊断解读；证据最强新工具机会为「文本编码与换行诊断器」（术语已沉淀、工具未建）；明确不建议：JSON 工作台 AI 增量、通用问答、SQL 方言翻译。
+- 状态更新：异常堆栈整理器已移除（ADR-0015），该机会单第 3 条与校准表第 4 条不再适用；历史记录原文保留。
 - [接入面调研](issues/06-integration-surface.md)（自 `llm-opportunities` 迁入）：零新增 Rust 依赖——复用 request-forward 的 hyper-util + hyper-rustls 流式客户端，流式桥接照搬上线包「远端日志跟随」的 Tauri 命名事件 + sessionId 分拣；base URL / 默认模型进 `user_settings`，token 进 Vault（`user_settings` 明文且随设置导出泄露）；未配 token 时无 Authorization 头直连；降级沿用网络探测三态。要动的关键文件清单见 [findings](findings/02-integration-surface.md) §7。
 
 ## Not yet specified

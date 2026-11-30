@@ -12,6 +12,7 @@ Blocked by: 02, 03
 在接入面（02）与能力档位（03）都明确后，与用户一起对三类位置做广度扫描，产出候选机会清单初稿：
 
 ① 现有工具 AI 增强（JSON 工作台、异常堆栈整理器、text-process、naming-case、sql-entity、mybatis-helper、nginx-helper、diff、markdown、snippets、data-dictionary 等）；
+  > 状态（移除后补记）：异常堆栈整理器已移除（ADR-0015），本清单中的相关候选不再适用；原文保留。
 ② AI-native 新工具（提示词工作台、对话/草稿类等）；
 ③ 全局横切能力（Spotlight AI 入口、关注事项/Todo/Inbox 智能摘要、Vault 辅助、剪贴板增强等）。
 

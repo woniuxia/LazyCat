@@ -24,6 +24,7 @@ Status: resolved
 1. **上线包｜构建/上传日志失败归纳**（`docs/experience/release-package.md`、`CONTEXT.md`「目标级结果」、`.scratch/release-package-log-persistence/spec.md`）：构建失败时上千行 Maven/npm 日志人工滚动找首个致命错误，终态只有聚合状态。AI 对当前日志 lane 归纳「首个致命错误 + Caused by 链 + 建议」，引用行号。纯规则只能做 ERROR 行扫描，串不起依赖树冲突等多段上下文。标注：增强现有｜可降级（规则扫描 ERROR 行）｜无凭据（秘密不进日志已有硬规定）。
 2. **正则工具｜中文描述→表达式与表达式解释**（`toolCatalog.ts`「表达式生成与测试」、`RegexPanel.vue` 实为「输入表达式→铁路图/测试」）：不会写正则的用户没有入口，改别人的表达式也难。AI 由中文描述+样例生成候选回填测试区，并逐段解释现有表达式。纯规则无法从自然语言构造表达式。标注：增强现有｜可降级（手工编辑+测试+铁路图保留，痛点回归）｜无凭据。
 3. **异常堆栈整理器｜非标/多语言堆栈识别**（`ExceptionStackPanel.vue` 仅支持 JavaScript/TypeScript 与 Java；`CONTEXT.md` 术语已声明面向 JS/TS、Java、Python、Rust；`.scratch/exception-stack-organizer/spec.md`）：真实堆栈常混日志行与非标包装，规则解析识别不了就摘不出。AI 在规则解析失败时识别结构、生成排查摘要，未识别内容显式标注不伪成功。规则解析保留为首选与降级路径。标注：增强现有｜可降级｜无凭据（堆栈含内网路径，数据不出内网即可）。
+  - 状态（移除后补记）：该工具已整体移除（ADR-0015），本条不再适用；原文保留。
 4. **访问链路诊断｜诊断报告解读**（`docs/experience/api-and-network-tools.md`）：分层诊断有各阶段状态与终态结论，但「坏在哪层、下一步查什么」要自行归纳，组合故障尤其难。AI 对已脱敏运行报告生成结论+原因假设+下一步建议，只读边界不变。纯规则只能给静态状态→提示映射。标注：增强现有｜可降级（展示原始报告）｜无凭据（报告已脱敏）。
 5. **请求转发｜失败 trace 归因与恢复建议**（`docs/experience/request-forward.md`）：结构化错误与恢复动作靠规则映射，覆盖面有限。AI 对当前 trace 错误链生成归因与建议，动作仍回到既有恢复按钮，不自动执行。降级回结构化错误+恢复动作。标注：增强现有｜可降级｜部分涉敏感数据（HTTP Header 采集保留原值含 Authorization/Cookie，AI 输入必须先剥除敏感头；非 Vault/SSH 凭据）。
 6. **API Mock｜从响应样例/文档片段生成 mock 配置**（`docs/experience/api-and-network-tools.md`「持久配置与运行态分离」）：手填路由+响应体起步成本高。AI 由粘贴的真实响应或接口文档片段建议路由、Content-Type、响应体、延迟与 CORS，用户确认后入库。降级为手动创建+既有 JSON Schema 样例生成。标注：增强现有｜可降级｜无凭据。

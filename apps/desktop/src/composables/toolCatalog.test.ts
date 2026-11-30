@@ -63,11 +63,3 @@ describe("toolCatalog release package", () => {
     expect(isRealToolId("release-package")).toBe(true);
   });
 });
-
-
-describe("toolCatalog exception stack organizer", () => {
-  it("registers the exception stack organizer as a real tool", () => {
-    expect(getAllTools().some((tool) => tool.id === "exception-stack")).toBe(true);
-    expect(isRealToolId("exception-stack")).toBe(true);
-  });
-});
