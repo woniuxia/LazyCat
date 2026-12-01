@@ -122,6 +122,29 @@ async fn request_forward_preflight(payload: Value) -> Result<Value, ToolError> {
     })
 }
 
+/// 任务区条目点下来的启动请求：浏览器或 Hosts 切回二选一。
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LaunchRequest {
+    BrowserProfile(ProfileLaunchRequest),
+    /// 「切回上一个 Hosts 配置」：目标由 `hosts_last_profile_name` 决定，不随参数传递。
+    HostsToggleLast,
+}
+
+/// 解析任务区参数。两个分支同时出现时浏览器身份优先；其余情况按普通启动处理。
+fn parse_launch_args<I>(args: I) -> Option<LaunchRequest>
+where
+    I: IntoIterator<Item = String>,
+{
+    let args: Vec<String> = args.into_iter().collect();
+    if let Some(request) = parse_profile_launch_args(args.iter().cloned()) {
+        return Some(LaunchRequest::BrowserProfile(request));
+    }
+    if args.iter().any(|arg| arg == tools::hosts::HOSTS_TOGGLE_ARGUMENT) {
+        return Some(LaunchRequest::HostsToggleLast);
+    }
+    None
+}
+
 /// 任务区条目点下来的启动请求：只带浏览器和 profile 目录。
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ProfileLaunchRequest {
@@ -201,25 +224,37 @@ fn main() {
         }
     }
 
-    let cold_start_launch = parse_profile_launch_args(std::env::args());
+    let cold_start_launch = parse_launch_args(std::env::args());
     let is_cold_start_launch = cold_start_launch.is_some();
 
     let mut builder = tauri::Builder::default();
     #[cfg(windows)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            // 任务区条目：只启动身份，不碰主窗口、不给成功反馈。
-            if let Some(request) = parse_profile_launch_args(args) {
-                let handle = app.clone();
-                std::thread::spawn(move || {
-                    if let Err(message) = tools::browser_profiles::launch_from_taskbar(
-                        &request.browser,
-                        &request.profile_dir,
-                    ) {
-                        tools::browser_profiles::report_taskbar_launch_failure(&handle, &message);
-                    }
-                });
-                return;
+            // 任务区条目：只执行目标动作，不碰主窗口、不给成功反馈。
+            match parse_launch_args(args) {
+                Some(LaunchRequest::BrowserProfile(request)) => {
+                    let handle = app.clone();
+                    std::thread::spawn(move || {
+                        if let Err(message) = tools::browser_profiles::launch_from_taskbar(
+                            &request.browser,
+                            &request.profile_dir,
+                        ) {
+                            tools::browser_profiles::report_taskbar_launch_failure(&handle, &message);
+                        }
+                    });
+                    return;
+                }
+                Some(LaunchRequest::HostsToggleLast) => {
+                    let handle = app.clone();
+                    std::thread::spawn(move || {
+                        if let Err(message) = tools::hosts::toggle_last_from_jump_list(&handle) {
+                            tools::hosts::report_toggle_failure(&handle, &message);
+                        }
+                    });
+                    return;
+                }
+                None => {}
             }
             window_manager::reveal_main_window(app);
             if let Some(window) = app.get_webview_window("main") {
@@ -408,23 +443,47 @@ fn main() {
         .expect("error while building tauri application")
         .run(move |app_handle, event| match &event {
             tauri::RunEvent::Ready => {
-                // 冷启动的任务区启动：等事件循环就绪后启动身份，然后直接退出。
+                // 冷启动的任务区启动：等事件循环就绪后执行，然后直接退出。
                 let Some(request) = cold_start_launch.clone() else {
                     return;
                 };
                 let handle = app_handle.clone();
                 std::thread::spawn(move || {
-                    let result = tools::browser_profiles::launch_from_taskbar(
-                        &request.browser,
-                        &request.profile_dir,
-                    );
-                    // 同步重建：后面就要退出进程，异步那一次会被杀掉。
-                    #[cfg(windows)]
-                    jump_list::rebuild_now();
-                    if let Err(message) = &result {
-                        tools::browser_profiles::report_taskbar_launch_failure(&handle, message);
-                    }
-                    handle.exit(if result.is_ok() { 0 } else { 1 });
+                    let exit_code = match request {
+                        LaunchRequest::BrowserProfile(request) => {
+                            let result = tools::browser_profiles::launch_from_taskbar(
+                                &request.browser,
+                                &request.profile_dir,
+                            );
+                            // 同步重建：后面就要退出进程，异步那一次会被杀掉。
+                            #[cfg(windows)]
+                            jump_list::rebuild_now();
+                            if let Err(message) = &result {
+                                tools::browser_profiles::report_taskbar_launch_failure(
+                                    &handle, message,
+                                );
+                            }
+                            if result.is_ok() { 0 } else { 1 }
+                        }
+                        LaunchRequest::HostsToggleLast => {
+                            let result = tools::hosts::activate_last_profile();
+                            // 同步重建同上：切回后列表里的「上一条」已经变了。
+                            #[cfg(windows)]
+                            jump_list::rebuild_now();
+                            match result {
+                                Ok(name) => {
+                                    // 冷启动路径没有窗口，成功也必须给通知。
+                                    tools::hosts::report_toggle_success(&handle, &name);
+                                    0
+                                }
+                                Err(message) => {
+                                    tools::hosts::report_toggle_failure(&handle, &message);
+                                    1
+                                }
+                            }
+                        }
+                    };
+                    handle.exit(exit_code);
                 });
             }
             // 应用退出时取消长任务
@@ -487,5 +546,37 @@ mod tests {
         .expect("parsed");
 
         assert_eq!(parsed.profile_dir, "Profile 2");
+    }
+
+    #[test]
+    fn parse_launch_args_reads_hosts_toggle_flag() {
+        assert_eq!(
+            parse_launch_args(args(&["lazycat.exe", "--hosts-toggle-last"])),
+            Some(LaunchRequest::HostsToggleLast)
+        );
+    }
+
+    #[test]
+    fn parse_launch_args_prefers_browser_profile_over_hosts_toggle() {
+        let parsed = parse_launch_args(args(&[
+            "lazycat.exe",
+            "--hosts-toggle-last",
+            "--browser-profile=edge",
+            "--profile-dir=Profile 1",
+        ]))
+        .expect("parsed");
+
+        match parsed {
+            LaunchRequest::BrowserProfile(request) => {
+                assert_eq!(request.browser, "edge");
+                assert_eq!(request.profile_dir, "Profile 1");
+            }
+            other => panic!("expected browser profile request, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_launch_args_ignores_plain_startup() {
+        assert_eq!(parse_launch_args(args(&["lazycat.exe", "--minimized"])), None);
     }
 }

@@ -18,9 +18,9 @@ export const APP_EVENTS = {
   SPOTLIGHT_RESET: "spotlight-reset",
   /** 仅前端：任意窗口 -> 主窗口：任务数据变化 payload TodoChangedPayload */
   TODO_CHANGED: "todo-changed",
-  /** 仅前端：Spotlight 窗口 -> 主窗口 payload { name: string }；Rust 托盘切换后也会携带 { name, source: "tray" } 发出 */
+  /** 仅前端：Spotlight 窗口 -> 主窗口 payload { name: string }；Rust 任务栏跳转列表切换后也会携带 { name, source: "jump-list" } 发出 */
   HOSTS_APPLIED: "hosts-applied",
-  /** Rust -> 主窗口：托盘切换 Hosts 配置失败 payload { name?: string, error: string } */
+  /** Rust -> 主窗口：任务栏跳转列表切回 Hosts 配置失败 payload { name?: string, error: string } */
   HOSTS_APPLY_FAILED: "hosts-apply-failed",
   /** Rust -> 启动诊断的窗口：访问链路诊断运行快照 */
   ACCESS_PATH_DIAGNOSIS_SNAPSHOT: "access-path-diagnosis://snapshot",

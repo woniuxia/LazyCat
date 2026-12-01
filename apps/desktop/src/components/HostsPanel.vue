@@ -1115,7 +1115,7 @@ onMounted(async () => {
   await nextTick();
   initSortable();
   try {
-    // Spotlight / 托盘发起的切换同步刷新面板状态，避免列表与实际生效配置脱节
+    // Spotlight / 任务栏跳转列表发起的切换同步刷新面板状态，避免列表与实际生效配置脱节
     hostsAppliedUnlisten = await listen(APP_EVENTS.HOSTS_APPLIED, async () => {
       await loadHostsProfiles();
       await loadLastProfile();

@@ -1,14 +1,14 @@
-//! 任务栏图标的跳转列表「任务」区：把浏览器身份灌进右键菜单。
+//! 任务栏图标的跳转列表「任务」区：浏览器身份 + 最下方一条 Hosts「切回上一个配置」。
 //!
-//! 设计约束（见 `.scratch/browser-profile-picker/map.md`）：
+//! 设计约束（见 `.scratch/browser-profile-picker/map.md` 与 `docs/adr/0016`、`0017`）：
 //!
 //! - 用 `AddUserTasks` 而不是 `AppendCategory`：Tasks 条目不可被 pin 或删除，
 //!   因此不需要实现 `GetRemovedDestinations`，也不会出现「用户删了条目」后
 //!   `AppendCategory` 永久失败的自锁状态。
 //! - 全链路不设显式 AppUserModelID：只有这样，用户把 `lazycat.exe` 直接固定到任务栏
 //!   才能挂上这个菜单。若将来改成显式 AUMID，安装包与绿色包必须同步改，否则会变成双图标。
-//! - 每条任务是一个 `IShellLinkW`：目标为自身 exe、参数 `--browser-profile=… --profile-dir="…"`、
-//!   图标用浏览器 exe、标题走 `PKEY_Title`。
+//! - 每条任务是一个 `IShellLinkW`：目标为自身 exe、带启动参数、标题走 `PKEY_Title`。
+//! - Hosts 只占最后一条（切换上一个配置），不搬全量配置列表，也不放「打开 Hosts 工具」。
 //! - 必须在独立的 STA 线程里 `CoInitializeEx` 之后调用，不能放主线程。
 //!
 //! 菜单是 shell 数据：进程退出后仍然保留，所以应用没在跑时看到的是上次写入的快照。
@@ -30,7 +30,15 @@ use windows::Win32::UI::Shell::{
     PropertiesSystem::IPropertyStore, ShellLink,
 };
 
-use crate::tools::browser_profiles::{jump_list_entries, JumpListEntry};
+use crate::tools::{browser_profiles, hosts};
+
+/// 任务区的一条任务。宿主是 shell 快捷方式，字段一一对应 `IShellLinkW` 的属性。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct JumpListEntry {
+    pub title: String,
+    pub arguments: String,
+    pub icon_path: String,
+}
 
 /// `PKEY_Title`（`System.Title`）。`windows` crate 把它放在 `EnhancedStorage` feature 下，
 /// 为一个常量引入整个 feature 不划算，这里直接写同样的 PROPERTYKEY。
@@ -118,7 +126,11 @@ fn rebuild_with_retries() -> Result<(), String> {
 }
 
 fn rebuild_once() -> Result<(), String> {
-    let entries = jump_list_entries()?;
+    // 顺序即菜单顺序：浏览器身份按使用次数在前，Hosts 切回固定在最后一条。
+    let mut entries = browser_profiles::jump_list_entries()?;
+    if let Some(toggle) = hosts::jump_list_toggle_entry() {
+        entries.push(toggle);
+    }
     unsafe { submit_entries(&entries) }
 }
 

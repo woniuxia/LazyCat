@@ -6,8 +6,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Emitter, Manager};
 
 use super::helpers::{db_conn, get_data_dir};
+use crate::events::{EVENT_HOSTS_APPLIED, EVENT_HOSTS_APPLY_FAILED};
+#[cfg(windows)]
+use crate::jump_list::JumpListEntry;
+use crate::window_manager;
 
 /// Error code returned to the frontend when `mode = "create"` hits a UNIQUE
 /// constraint. The frontend matches on this string to surface a "name already
@@ -233,8 +238,8 @@ pub(crate) struct HostsActivation {
     pub(crate) digest: String,
 }
 
-/// user_settings 中记录「上一个使用过的配置名」的键，供面板互切按钮与托盘
-/// 「切回」项使用。
+/// user_settings 中记录「上一个使用过的配置名」的键，供面板互切按钮与任务栏
+/// 跳转列表「切回」项使用。
 const LAST_PROFILE_SETTING_KEY: &str = "hosts_last_profile_name";
 
 /// 是否应把 `previous_enabled`（激活目标前处于当前状态的配置名）记为「上一个配置」。
@@ -315,7 +320,122 @@ pub(crate) fn find_profile_id_by_name(name: &str) -> Result<Option<i64>, String>
     .map_err(|e| format!("query hosts profile id failed: {e}"))
 }
 
-/// 供托盘菜单等非前端入口按配置 ID 执行完整激活链路（备份 → 写入 → 校验 → 更新标记）。
+/// 任务区最下方那条「切回上一个配置」：只切换，不列全部配置。
+/// 无可切回目标（从未切换过、上一条即当前、上一条已删除）时返回 `None`，菜单里不出现。
+#[cfg(windows)]
+pub(crate) fn jump_list_toggle_entry() -> Option<JumpListEntry> {
+    let profiles = match list_profile_summaries() {
+        Ok(profiles) => profiles,
+        Err(error) => {
+            eprintln!("[hosts] read profiles for jump list failed: {error}");
+            return None;
+        }
+    };
+    let current = profiles
+        .iter()
+        .find(|(_, _, enabled)| *enabled)
+        .map(|(_, name, _)| name.as_str());
+    let last = match get_last_profile_name() {
+        Ok(name) => name,
+        Err(error) => {
+            eprintln!("[hosts] read last profile for jump list failed: {error}");
+            return None;
+        }
+    };
+    let title = toggle_entry_title(current, last.as_deref())?;
+    Some(JumpListEntry {
+        title,
+        arguments: HOSTS_TOGGLE_ARGUMENT.into(),
+        // 图标用自身 exe：hosts 条目没有独立 exe，靠标题区分身份。
+        icon_path: std::env::current_exe()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default(),
+    })
+}
+
+/// 切回条目的可见文案；无上一条或上一条即当前时不展示。
+pub(crate) fn toggle_entry_title(current: Option<&str>, last: Option<&str>) -> Option<String> {
+    let last = last?;
+    if current == Some(last) {
+        return None;
+    }
+    Some(format!(
+        "当前：{} 切到：{last}",
+        current.unwrap_or("未设置")
+    ))
+}
+
+/// 切回条目的启动参数：不携带配置标识，目标由 `hosts_last_profile_name` 决定。
+pub(crate) const HOSTS_TOGGLE_ARGUMENT: &str = "--hosts-toggle-last";
+
+/// 按「上一个配置」执行完整激活链路，返回实际生效的配置名。
+/// 激活会重写「上一个配置」，因此连续触发会在最近两条之间互切。
+pub(crate) fn activate_last_profile() -> Result<String, String> {
+    let last = get_last_profile_name()?.ok_or_else(|| "没有可切回的上一条配置".to_string())?;
+    let profile_id = find_profile_id_by_name(&last)?
+        .ok_or_else(|| format!("上一条配置已不存在：{last}"))?;
+    activate_profile_by_id(profile_id)?;
+    Ok(last)
+}
+
+/// 任务区条目点下来、且已有实例在跑：进程内切回并重建任务区。
+pub(crate) fn toggle_last_from_jump_list(app: &AppHandle) -> Result<(), String> {
+    let name = match activate_last_profile() {
+        Ok(name) => name,
+        Err(error) => {
+            let _ = app.emit(EVENT_HOSTS_APPLY_FAILED, json!({ "error": error }));
+            return Err(error);
+        }
+    };
+    let _ = app.emit(
+        EVENT_HOSTS_APPLIED,
+        json!({ "name": name, "source": "jump-list" }),
+    );
+    request_jump_list_rebuild();
+    if !main_window_visible(app) {
+        notify_hosts(app, &format!("已切换 Hosts 配置：{name}"));
+    }
+    Ok(())
+}
+
+/// 任务区切回失败的用户可见反馈：主窗口看不见时不能静默。
+pub(crate) fn report_toggle_failure(app: &AppHandle, message: &str) {
+    eprintln!("[hosts] 任务区切回失败：{message}");
+    notify_hosts(app, &format!("切换 Hosts 配置失败：{message}"));
+    request_jump_list_rebuild();
+}
+
+/// 冷启动切回成功：此时主窗口从未显示过，切换结果只能靠通知传达。
+pub(crate) fn report_toggle_success(app: &AppHandle, name: &str) {
+    notify_hosts(app, &format!("已切换 Hosts 配置：{name}"));
+}
+
+fn request_jump_list_rebuild() {
+    #[cfg(target_os = "windows")]
+    crate::jump_list::request_rebuild();
+}
+
+fn main_window_visible(app: &AppHandle) -> bool {
+    app.get_webview_window(window_manager::MAIN_WINDOW_LABEL)
+        .map(|window| window.is_visible().unwrap_or(false))
+        .unwrap_or(false)
+}
+
+fn notify_hosts(app: &AppHandle, body: &str) {
+    use tauri_plugin_notification::NotificationExt;
+
+    if let Err(error) = app
+        .notification()
+        .builder()
+        .title("LazyCat")
+        .body(body)
+        .show()
+    {
+        eprintln!("[hosts] notification failed: {error}; body: {body}");
+    }
+}
+
+/// 供面板、Spotlight 等非前端入口按配置 ID 执行完整激活链路（备份 → 写入 → 校验 → 更新标记）。
 pub(crate) fn activate_profile_by_id(id: i64) -> Result<HostsActivation, String> {
     let conn = db_conn()?;
     let (profile_name, content) = load_action_target_with_conn(&conn, id)?
@@ -323,7 +443,7 @@ pub(crate) fn activate_profile_by_id(id: i64) -> Result<HostsActivation, String>
     activate_hosts_profile(&conn, &profile_name, &content, EnabledProfile::Id(id))
 }
 
-/// 托盘菜单使用的配置摘要：按启用状态与手动排序返回（与面板列表一致）。
+/// 面板与任务区使用的配置摘要：按启用状态与手动排序返回（与面板列表一致）。
 pub(crate) fn list_profile_summaries() -> Result<Vec<(i64, String, bool)>, String> {
     let conn = db_conn()?;
     let mut stmt = conn
@@ -695,6 +815,32 @@ fn is_inside(parent: &Path, child: &Path) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn toggle_title_combines_current_and_previous_profile() {
+        assert_eq!(
+            toggle_entry_title(Some("本地开发"), Some("测试环境")).as_deref(),
+            Some("当前：本地开发 切到：测试环境")
+        );
+    }
+
+    #[test]
+    fn toggle_title_marks_missing_current_profile_as_unset() {
+        assert_eq!(
+            toggle_entry_title(None, Some("测试环境")).as_deref(),
+            Some("当前：未设置 切到：测试环境")
+        );
+    }
+
+    #[test]
+    fn toggle_title_is_hidden_without_previous_profile() {
+        assert_eq!(toggle_entry_title(Some("本地开发"), None), None);
+    }
+
+    #[test]
+    fn toggle_title_is_hidden_when_previous_equals_current() {
+        assert_eq!(toggle_entry_title(Some("本地开发"), Some("本地开发")), None);
+    }
 
     #[test]
     fn save_empty_name_should_fail() {

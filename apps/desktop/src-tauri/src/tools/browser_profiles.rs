@@ -10,6 +10,7 @@ use serde_json::json;
 use serde_json::{Map, Value};
 
 use super::usage::{self, UsageKey, ACTION_LAUNCH, RESOURCE_BROWSER_PROFILE};
+use crate::jump_list::JumpListEntry;
 
 const CONFIG_KEY: &str = "browser_profiles_config_v1";
 const BROWSER_EDGE: &str = "edge";
@@ -874,16 +875,9 @@ fn profile_dir_sort_key(name: &str) -> (u8, u64) {
 
 // ── 任务栏跳转列表（右键任务栏图标的「任务」区）─────────────────────────────
 
-/// 任务区最多放几条。Tasks 受屏幕空间约束、由系统从底部截断，主动截断保证可控。
+/// 任务区最多放几条浏览器身份。Tasks 受屏幕空间约束、由系统从底部截断，主动截断保证可控；
+/// 末尾还有一条 Hosts 切回项，合计不越过任务区的可见上限。
 pub(crate) const JUMP_LIST_MAX_ITEMS: usize = 8;
-
-/// 一条任务区条目，字段直接喂给 shell。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct JumpListEntry {
-    pub title: String,
-    pub arguments: String,
-    pub icon_path: String,
-}
 
 /// 已有成员集合的指纹，用来判断 `list` 是否发现了新的或消失的 profile。
 static JUMP_LIST_MEMBERSHIP: OnceLock<Mutex<Option<String>>> = OnceLock::new();

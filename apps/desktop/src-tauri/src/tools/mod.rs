@@ -160,7 +160,8 @@ pub fn execute_tool_with_app(
     match domain {
         "release_package" => release_package::execute_with_app(action, payload, app),
         "settings" => settings::execute_with_app(action, payload, app),
-        // Hosts 配置变化会影响托盘菜单内容，成功执行后整体重建；失败时状态未变，无需重建。
+        // Hosts 配置变化会改变跳转列表最下方那条「切回上一个配置」；
+        // 成功执行后重建，失败时状态未变，无需重建。
         "hosts" => {
             let result = hosts::execute(action, payload);
             if result.is_ok()
@@ -169,7 +170,8 @@ pub fn execute_tool_with_app(
                     "save" | "delete" | "activate" | "reorder" | "backup_restore"
                 )
             {
-                crate::tray::rebuild_hosts_menu(app);
+                #[cfg(windows)]
+                crate::jump_list::request_rebuild();
             }
             result
         }

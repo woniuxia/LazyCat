@@ -65,6 +65,6 @@ vendored OpenSSL（`openssl-src`，MSVC 路径）用 OpenSSL 自带的 `/Zi /Fdo
 - `scripts/release-all-win.ps1`
 - `scripts/build-tauri-win.ps1`
 
-**验证**：`pnpm package:win` 重跑出现 VsDevCmd 横幅、`Compiling lazycat-desktop`、`Finished in 1m27s`；exe/zip mtime 更新；exe 与 zip 内 exe 均含新增 `hosts-toggle-last`/`hosts-open-tool` 特征串；SHA256SUMS 与 zip 实算一致。
+**验证**：`pnpm package:win` 重跑出现 VsDevCmd 横幅、`Compiling lazycat-desktop`、`Finished in 1m27s`；exe/zip mtime 更新；exe 与 zip 内 exe 均含新增 `hosts-toggle-last`/`hosts-open-tool` 特征串（`hosts-open-tool` 已由 ADR-0017 移除，改用 `--hosts-toggle-last` 与 `--browser-profile` 作特征串）；SHA256SUMS 与 zip 实算一致。
 
 **使用次数**：0
