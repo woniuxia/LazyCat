@@ -50,6 +50,17 @@
       </div>
     </header>
 
+    <section v-if="pinHintVisible" class="browser-profiles-pin-hint">
+      <div class="browser-profiles-pin-hint-text">
+        <strong>不用再给每个浏览器身份占一个任务栏位置</strong>
+        <span>
+          把 LazyCat 固定到任务栏，右键那个图标就能直接打开任意身份。（移动 LazyCat
+          目录后需要重新固定一次。）
+        </span>
+      </div>
+      <el-button text @click="dismissPinHint">知道了</el-button>
+    </section>
+
     <section
       v-if="
         errorMessage ||
@@ -261,8 +272,10 @@ const errorMessage = ref("");
 const hiddenExpanded = ref(false);
 const searchQuery = ref("");
 const metaNow = ref(new Date());
+const pinHintVisible = ref(false);
 let requestSeq = 0;
 
+const PIN_HINT_SETTING_KEY = "browser_profiles_pin_hint_dismissed";
 const sortedProfiles = computed(() => sortBrowserProfiles(response.value?.profiles ?? []));
 const filteredProfiles = computed(() =>
   filterBrowserProfiles(sortedProfiles.value, searchQuery.value),
@@ -468,7 +481,32 @@ function isCancel(err: unknown): boolean {
   return String(err).toLowerCase().includes("cancel");
 }
 
+async function loadPinHint() {
+  try {
+    const stored = await invokeToolByChannel<{ value?: string } | null>("tool:settings:get", {
+      key: PIN_HINT_SETTING_KEY,
+    });
+    pinHintVisible.value = stored?.value !== "true";
+  } catch {
+    // 读不到设置就不打扰用户，也不把错误抛到面板上。
+    pinHintVisible.value = false;
+  }
+}
+
+async function dismissPinHint() {
+  pinHintVisible.value = false;
+  try {
+    await invokeToolByChannel("tool:settings:set", {
+      key: PIN_HINT_SETTING_KEY,
+      value: "true",
+    });
+  } catch (error) {
+    ElMessage.error(`保存提示状态失败：${messageOf(error)}`);
+  }
+}
+
 onMounted(() => {
+  loadPinHint();
   loadProfiles();
 });
 </script>
@@ -553,6 +591,30 @@ onMounted(() => {
   padding: 12px 20px;
   border-bottom: 1px solid var(--lc-border-subtle);
   background: var(--lc-surface-1);
+}
+
+.browser-profiles-pin-hint {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--lc-border-subtle);
+  background: var(--lc-surface-1);
+}
+
+.browser-profiles-pin-hint-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--lc-text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.browser-profiles-pin-hint-text strong {
+  color: var(--lc-text);
+  font-weight: 600;
 }
 
 .browser-profiles-alert,

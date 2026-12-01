@@ -477,14 +477,60 @@ where
         let mut config = load_config_from_settings(&conn, &mut warnings);
         f(&mut config)?;
         save_config_to_settings(&conn, &config)?;
+        // 四个配置 action（别名 / 隐藏 / 两种浏览器路径）都经过这里，
+        // 重建任务区挂在这一处，不会漏掉任何一条改配置的路径。
+        request_jump_list_rebuild();
         Ok(config)
     })
 }
 
 fn list_profiles_with_conn(conn: &rusqlite::Connection) -> Result<Value, String> {
+    let collected = collect_profiles(conn)?;
+    note_membership_change(&collected.profiles);
+    Ok(json!({
+        "edgeFound": collected.edge_path.is_some(),
+        "edgePath": collected
+            .edge_path
+            .as_ref()
+            .map(|path| path.to_string_lossy().to_string()),
+        "userDataDir": collected.edge_user_data_dir.to_string_lossy().to_string(),
+        "probedEdgePaths": collected
+            .probed_edge_paths
+            .iter()
+            .map(|path| path.to_string_lossy().to_string())
+            .collect::<Vec<_>>(),
+        "chromeFound": collected.chrome_path.is_some(),
+        "chromePath": collected
+            .chrome_path
+            .as_ref()
+            .map(|path| path.to_string_lossy().to_string()),
+        "chromeUserDataDir": collected.chrome_user_data_dir.to_string_lossy().to_string(),
+        "probedChromePaths": collected
+            .probed_chrome_paths
+            .iter()
+            .map(|path| path.to_string_lossy().to_string())
+            .collect::<Vec<_>>(),
+        "warnings": collected.warnings,
+        "profiles": collected.profiles,
+    }))
+}
+
+/// 一次扫描的完整结果：列表响应、任务区条目、成员变化判断都从它派生。
+struct CollectedProfiles {
+    edge_path: Option<PathBuf>,
+    chrome_path: Option<PathBuf>,
+    edge_user_data_dir: PathBuf,
+    chrome_user_data_dir: PathBuf,
+    probed_edge_paths: Vec<PathBuf>,
+    probed_chrome_paths: Vec<PathBuf>,
+    warnings: Vec<String>,
+    profiles: Vec<BrowserProfileItem>,
+}
+
+fn collect_profiles(conn: &rusqlite::Connection) -> Result<CollectedProfiles, String> {
     let mut warnings = Vec::new();
     let config = load_config_from_settings(conn, &mut warnings);
-    let (edge_path, probed_paths) = find_edge_path(config.edge_path.as_deref());
+    let (edge_path, probed_edge_paths) = find_edge_path(config.edge_path.as_deref());
     let (chrome_path, probed_chrome_paths) = find_chrome_path(config.chrome_path.as_deref());
     let edge_user_data_dir = edge_user_data_dir();
     let chrome_user_data_dir = chrome_user_data_dir();
@@ -510,24 +556,16 @@ fn list_profiles_with_conn(conn: &rusqlite::Connection) -> Result<Value, String>
     apply_usage_stats(conn, &mut profiles)?;
     sort_profiles(&mut profiles);
 
-    Ok(json!({
-        "edgeFound": edge_path.is_some(),
-        "edgePath": edge_path.map(|path| path.to_string_lossy().to_string()),
-        "userDataDir": edge_user_data_dir.to_string_lossy().to_string(),
-        "probedEdgePaths": probed_paths
-            .into_iter()
-            .map(|path| path.to_string_lossy().to_string())
-            .collect::<Vec<_>>(),
-        "chromeFound": chrome_path.is_some(),
-        "chromePath": chrome_path.map(|path| path.to_string_lossy().to_string()),
-        "chromeUserDataDir": chrome_user_data_dir.to_string_lossy().to_string(),
-        "probedChromePaths": probed_chrome_paths
-            .into_iter()
-            .map(|path| path.to_string_lossy().to_string())
-            .collect::<Vec<_>>(),
-        "warnings": warnings,
-        "profiles": profiles,
-    }))
+    Ok(CollectedProfiles {
+        edge_path,
+        chrome_path,
+        edge_user_data_dir,
+        chrome_user_data_dir,
+        probed_edge_paths,
+        probed_chrome_paths,
+        warnings,
+        profiles,
+    })
 }
 
 fn list_profiles() -> Result<Value, String> {
@@ -665,6 +703,7 @@ fn launch_profile(payload: &Value) -> Result<Value, String> {
     let browser = require_supported_browser(payload)?;
     let profile_dir = require_profile_dir(payload)?;
     let result = launch_profile_inner(browser, &profile_dir)?;
+    request_jump_list_rebuild();
     Ok(json!({
         "ok": true,
         "launchCount": result.launch_count,
@@ -831,6 +870,152 @@ fn profile_dir_sort_key(name: &str) -> (u8, u64) {
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(u64::MAX);
     (1, number)
+}
+
+// ── 任务栏跳转列表（右键任务栏图标的「任务」区）─────────────────────────────
+
+/// 任务区最多放几条。Tasks 受屏幕空间约束、由系统从底部截断，主动截断保证可控。
+pub(crate) const JUMP_LIST_MAX_ITEMS: usize = 8;
+
+/// 一条任务区条目，字段直接喂给 shell。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct JumpListEntry {
+    pub title: String,
+    pub arguments: String,
+    pub icon_path: String,
+}
+
+/// 已有成员集合的指纹，用来判断 `list` 是否发现了新的或消失的 profile。
+static JUMP_LIST_MEMBERSHIP: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn browser_label(browser: &str) -> &'static str {
+    match browser {
+        BROWSER_CHROME => "Chrome",
+        _ => "Edge",
+    }
+}
+
+/// 标题恒为「浏览器名 — 身份名」：同一浏览器的多个身份图标完全一样，只能靠文字区分。
+fn jump_list_title(browser: &str, item: &BrowserProfileItem) -> String {
+    format!("{} — {}", browser_label(browser), profile_display_name(item))
+}
+
+/// 两个独立开关，不设计分隔符语法：目录名含空格，独立开关不需要任何转义规则。
+fn jump_list_arguments(browser: &str, profile_dir: &str) -> String {
+    format!("--browser-profile={browser} --profile-dir=\"{profile_dir}\"")
+}
+
+/// 图标用浏览器 exe；拿不到时回退到自身 exe，避免出现无图标条目。
+fn jump_list_icon_path(collected: &CollectedProfiles, browser: &str) -> String {
+    let executable = match browser {
+        BROWSER_CHROME => collected.chrome_path.as_ref(),
+        _ => collected.edge_path.as_ref(),
+    };
+    executable
+        .cloned()
+        .or_else(|| std::env::current_exe().ok())
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+fn jump_list_entries_from(collected: &CollectedProfiles) -> Vec<JumpListEntry> {
+    let mut items: Vec<&BrowserProfileItem> = collected
+        .profiles
+        .iter()
+        .filter(|item| !item.hidden)
+        .collect();
+    items.sort_by(|left, right| {
+        right
+            .launch_count
+            .cmp(&left.launch_count)
+            .then_with(|| compare_optional_desc(&left.last_launched_at, &right.last_launched_at))
+            .then_with(|| left.browser.cmp(&right.browser))
+            .then_with(|| left.profile_dir.cmp(&right.profile_dir))
+    });
+    items.truncate(JUMP_LIST_MAX_ITEMS);
+    items
+        .into_iter()
+        .map(|item| JumpListEntry {
+            title: jump_list_title(&item.browser, item),
+            arguments: jump_list_arguments(&item.browser, &item.profile_dir),
+            icon_path: jump_list_icon_path(collected, &item.browser),
+        })
+        .collect()
+}
+
+pub(crate) fn jump_list_entries() -> Result<Vec<JumpListEntry>, String> {
+    let conn = super::helpers::db_conn()?;
+    let collected = collect_profiles(&conn)?;
+    Ok(jump_list_entries_from(&collected))
+}
+
+fn membership_signature(profiles: &[BrowserProfileItem]) -> String {
+    let mut keys: Vec<String> = profiles
+        .iter()
+        .map(|item| format!("{}:{}", item.browser, item.profile_dir))
+        .collect();
+    keys.sort();
+    keys.join("|")
+}
+
+/// `list` 是成员变化的发现点：外部在浏览器里新建或删除 profile 时，只有扫描能知道。
+/// 首次调用只记基线（启动时已经重建过一次），之后成员变化才触发重建。
+fn note_membership_change(profiles: &[BrowserProfileItem]) {
+    let signature = membership_signature(profiles);
+    let cache = JUMP_LIST_MEMBERSHIP.get_or_init(|| Mutex::new(None));
+    let mut guard = cache.lock().unwrap_or_else(|error| error.into_inner());
+    let changed = guard.as_deref().is_some_and(|previous| previous != signature);
+    *guard = Some(signature);
+    drop(guard);
+    if changed {
+        request_jump_list_rebuild();
+    }
+}
+
+fn request_jump_list_rebuild() {
+    #[cfg(target_os = "windows")]
+    crate::jump_list::request_rebuild();
+}
+
+/// 任务区条目点下来的入口：只启动目标身份，不碰主窗口。
+pub(crate) fn launch_from_taskbar(browser: &str, profile_dir: &str) -> Result<(), String> {
+    let browser = match browser {
+        BROWSER_EDGE | BROWSER_CHROME => browser,
+        other => return Err(format!("不支持的身份类型：{other}")),
+    };
+    let profile_dir = profile_dir.trim();
+    if profile_dir.is_empty() {
+        return Err("身份参数不完整：profile-dir 为空".into());
+    }
+    if let Err(error) = launch_profile_inner(browser, profile_dir) {
+        // 内部错误翻译成用户能照做的提示，原始错误留给日志。
+        if error.contains("未找到") {
+            return Err(format!(
+                "未找到 {}，请在「浏览器身份」里重新选择浏览器路径",
+                browser_label(browser)
+            ));
+        }
+        if error.contains("已不存在") {
+            return Err("该身份已不存在，请打开「浏览器身份」刷新列表".into());
+        }
+        return Err(format!("启动失败：{error}"));
+    }
+    request_jump_list_rebuild();
+    Ok(())
+}
+
+/// 任务区启动失败的用户可见反馈：通知 + 立刻重建，把失效条目清出菜单。
+pub(crate) fn report_taskbar_launch_failure(app: &tauri::AppHandle, message: &str) {
+    use tauri_plugin_notification::NotificationExt;
+
+    eprintln!("[browser-profiles] 任务区启动失败：{message}");
+    let _ = app
+        .notification()
+        .builder()
+        .title("LazyCat 浏览器身份")
+        .body(message)
+        .show();
+    request_jump_list_rebuild();
 }
 
 #[cfg(test)]
@@ -1152,6 +1337,74 @@ mod tests {
             entry.last_launched_at.as_deref(),
             Some("2026-07-02T10:30:00+08:00")
         );
+    }
+
+    fn collected(profiles: Vec<BrowserProfileItem>) -> CollectedProfiles {
+        CollectedProfiles {
+            edge_path: Some(PathBuf::from("C:/Edge/msedge.exe")),
+            chrome_path: Some(PathBuf::from("C:/Chrome/chrome.exe")),
+            edge_user_data_dir: PathBuf::new(),
+            chrome_user_data_dir: PathBuf::new(),
+            probed_edge_paths: Vec::new(),
+            probed_chrome_paths: Vec::new(),
+            warnings: Vec::new(),
+            profiles,
+        }
+    }
+
+    #[test]
+    fn jump_list_title_prefers_alias_and_keeps_browser_prefix() {
+        let mut profile = item("Profile 1", "管理员", "Work", false, 3, None);
+        assert_eq!(jump_list_title("edge", &profile), "Edge — 管理员");
+        profile.alias = "   ".into();
+        assert_eq!(jump_list_title("chrome", &profile), "Chrome — Work");
+        profile.edge_display_name = "".into();
+        assert_eq!(jump_list_title("edge", &profile), "Edge — Profile 1");
+    }
+
+    #[test]
+    fn jump_list_arguments_quote_profile_dir() {
+        assert_eq!(
+            jump_list_arguments("edge", "Profile 1"),
+            "--browser-profile=edge --profile-dir=\"Profile 1\""
+        );
+    }
+
+    #[test]
+    fn jump_list_entries_skip_hidden_and_cap_at_max_items() {
+        let mut profiles: Vec<BrowserProfileItem> = (0..10)
+            .map(|index| item(&format!("Profile {index}"), "", "", false, index, None))
+            .collect();
+        profiles.push(item("Profile 99", "hidden", "", true, 99, None));
+
+        let entries = jump_list_entries_from(&collected(profiles));
+
+        assert_eq!(entries.len(), JUMP_LIST_MAX_ITEMS);
+        assert_eq!(entries[0].title, "Edge — Profile 9");
+        assert!(entries.iter().all(|entry| entry.title != "Edge — hidden"));
+    }
+
+    #[test]
+    fn jump_list_entries_tie_break_by_browser_then_profile_dir() {
+        let edge_a = item("Profile 1", "", "", false, 5, None);
+        let mut chrome_b = item("Default", "", "", false, 5, None);
+        chrome_b.browser = "chrome".into();
+
+        let entries = jump_list_entries_from(&collected(vec![edge_a, chrome_b]));
+
+        assert_eq!(entries[0].title, "Chrome — Default");
+        assert_eq!(entries[0].icon_path, "C:/Chrome/chrome.exe");
+        assert_eq!(entries[1].icon_path, "C:/Edge/msedge.exe");
+    }
+
+    #[test]
+    fn jump_list_entries_fall_back_to_self_icon_when_browser_missing() {
+        let mut profiles = collected(vec![item("Default", "", "", false, 0, None)]);
+        profiles.edge_path = None;
+
+        let entries = jump_list_entries_from(&profiles);
+
+        assert!(!entries[0].icon_path.is_empty());
     }
 
 }

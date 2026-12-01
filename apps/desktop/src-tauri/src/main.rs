@@ -4,6 +4,8 @@ mod background;
 mod clipboard;
 mod events;
 mod global_notification;
+#[cfg(windows)]
+mod jump_list;
 mod reference_card;
 mod shortcuts;
 mod tools;
@@ -18,7 +20,7 @@ pub(crate) use window_manager::{
 
 use tauri::{
     webview::PageLoadEvent,
-    Emitter, Manager, RunEvent,
+    Emitter, Manager,
 };
 use tauri_plugin_autostart::MacosLauncher;
 
@@ -120,6 +122,55 @@ async fn request_forward_preflight(payload: Value) -> Result<Value, ToolError> {
     })
 }
 
+/// 任务区条目点下来的启动请求：只带浏览器和 profile 目录。
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ProfileLaunchRequest {
+    browser: String,
+    profile_dir: String,
+}
+
+/// 解析 `--browser-profile=<edge|chrome> --profile-dir="<目录>"`。
+/// 两个参数必须成对出现且值非空，否则返回 None——调用方按普通启动处理，不弹错误框。
+fn parse_profile_launch_args<I>(args: I) -> Option<ProfileLaunchRequest>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut browser: Option<String> = None;
+    let mut profile_dir: Option<String> = None;
+    for arg in args {
+        if let Some(value) = arg.strip_prefix("--browser-profile=") {
+            browser = Some(value.trim().to_string());
+        } else if let Some(value) = arg.strip_prefix("--profile-dir=") {
+            profile_dir = Some(value.trim().trim_matches('"').trim().to_string());
+        }
+    }
+
+    let browser = browser?;
+    let profile_dir = profile_dir?;
+    if profile_dir.is_empty() || !matches!(browser.as_str(), "edge" | "chrome") {
+        eprintln!(
+            "[browser-profiles] 忽略无效的任务区启动参数：browser={browser:?} profile-dir={profile_dir:?}"
+        );
+        return None;
+    }
+    Some(ProfileLaunchRequest {
+        browser,
+        profile_dir,
+    })
+}
+
+fn autostart_minimized_enabled() -> bool {
+    let Ok(conn) = tools::helpers::db_conn() else {
+        return false;
+    };
+    let value: Result<String, _> = conn.query_row(
+        "SELECT value FROM user_settings WHERE key = ?1",
+        ["autostart_minimized"],
+        |row| row.get(0),
+    );
+    matches!(value.as_deref(), Ok("true"))
+}
+
 fn main() {
     // 绿色免安装包支持：检测 exe 同级目录下的 WebView2 Fixed Runtime，
     // 设置环境变量让 WebView2Loader.dll 使用本地运行时而非系统安装版本。
@@ -150,10 +201,26 @@ fn main() {
         }
     }
 
+    let cold_start_launch = parse_profile_launch_args(std::env::args());
+    let is_cold_start_launch = cold_start_launch.is_some();
+
     let mut builder = tauri::Builder::default();
     #[cfg(windows)]
     {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // 任务区条目：只启动身份，不碰主窗口、不给成功反馈。
+            if let Some(request) = parse_profile_launch_args(args) {
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    if let Err(message) = tools::browser_profiles::launch_from_taskbar(
+                        &request.browser,
+                        &request.profile_dir,
+                    ) {
+                        tools::browser_profiles::report_taskbar_launch_failure(&handle, &message);
+                    }
+                });
+                return;
+            }
             window_manager::reveal_main_window(app);
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.emit(EVENT_MAIN_WINDOW_TOGGLE, json!({}));
@@ -179,7 +246,7 @@ fn main() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             match tools::helpers::get_data_dir() {
                 Ok(data_dir) => {
                     let connection = tools::helpers::db_conn();
@@ -268,23 +335,12 @@ fn main() {
             // 检查是否为开机自启动且用户设置了启动时最小化
             let args: Vec<String> = std::env::args().collect();
             let is_autostart = args.contains(&"--minimized".to_string());
+            let start_hidden = is_autostart && autostart_minimized_enabled();
 
-            if is_autostart {
-                // 读取用户设置
-                if let Ok(conn) = tools::helpers::db_conn() {
-                    let value: Result<String, _> = conn.query_row(
-                        "SELECT value FROM user_settings WHERE key = ?1",
-                        ["autostart_minimized"],
-                        |row| row.get(0),
-                    );
-                    if let Ok(val) = value {
-                        if val == "true" {
-                            if let Some(window) = app.get_webview_window("main") {
-                                let _ = window.hide();
-                            }
-                        }
-                    }
-                }
+            if is_cold_start_launch {
+                // 任务区条目点下来的冷启动：不建托盘、不起后台线程、不显示主窗口，
+                // 启动完在 RunEvent::Ready 里直接退出。
+                return Ok(());
             }
 
             tray::init_tray(app.handle())?;
@@ -293,6 +349,17 @@ fn main() {
             background::start_todo_scheduler(app.handle().clone());
             background::start_clipboard_monitor(app.handle().clone());
             tools::vault::start_auto_lock_monitor(app.handle().clone());
+
+            // 跳转列表是 shell 数据，进程退出后仍保留：每次启动重建一次，
+            // 否则应用没跑时右键菜单会一直是上次的快照。
+            #[cfg(windows)]
+            jump_list::request_rebuild();
+
+            // 主窗口在 tauri.conf.json 里声明为不可见，所有该显示的路径都在这里收口，
+            // 避免「按配置先显示、再 hide」闪一下。
+            if !start_hidden {
+                window_manager::reveal_main_window(app.handle());
+            }
 
             // 延迟预创建 spotlight 隐藏窗口，首次呼出仅需 show/focus，避免 WebView 冷启动延迟
             let app_for_preload = app.handle().clone();
@@ -339,12 +406,86 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app_handle, event| {
+        .run(move |app_handle, event| match &event {
+            tauri::RunEvent::Ready => {
+                // 冷启动的任务区启动：等事件循环就绪后启动身份，然后直接退出。
+                let Some(request) = cold_start_launch.clone() else {
+                    return;
+                };
+                let handle = app_handle.clone();
+                std::thread::spawn(move || {
+                    let result = tools::browser_profiles::launch_from_taskbar(
+                        &request.browser,
+                        &request.profile_dir,
+                    );
+                    // 同步重建：后面就要退出进程，异步那一次会被杀掉。
+                    #[cfg(windows)]
+                    jump_list::rebuild_now();
+                    if let Err(message) = &result {
+                        tools::browser_profiles::report_taskbar_launch_failure(&handle, message);
+                    }
+                    handle.exit(if result.is_ok() { 0 } else { 1 });
+                });
+            }
             // 应用退出时取消长任务
-            if let RunEvent::ExitRequested { .. } = event {
+            tauri::RunEvent::ExitRequested { .. } => {
                 tools::release_package_runtime::on_app_exit();
                 tools::access_path_diagnostics::runtime::on_app_exit();
                 tools::request_forward::on_app_exit();
             }
+            _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    #[test]
+    fn parse_profile_launch_args_reads_both_flags() {
+        let parsed = parse_profile_launch_args(args(&[
+            "lazycat.exe",
+            "--browser-profile=edge",
+            "--profile-dir=Profile 1",
+        ]))
+        .expect("parsed");
+
+        assert_eq!(parsed.browser, "edge");
+        assert_eq!(parsed.profile_dir, "Profile 1");
+    }
+
+    #[test]
+    fn parse_profile_launch_args_requires_both_flags() {
+        assert!(parse_profile_launch_args(args(&["--browser-profile=edge"])).is_none());
+        assert!(parse_profile_launch_args(args(&["--profile-dir=Default"])).is_none());
+    }
+
+    #[test]
+    fn parse_profile_launch_args_rejects_unknown_browser_and_empty_dir() {
+        assert!(parse_profile_launch_args(args(&[
+            "--browser-profile=firefox",
+            "--profile-dir=Default"
+        ]))
+        .is_none());
+        assert!(parse_profile_launch_args(args(&[
+            "--browser-profile=edge",
+            "--profile-dir="
+        ]))
+        .is_none());
+    }
+
+    #[test]
+    fn parse_profile_launch_args_tolerates_quoted_values() {
+        let parsed = parse_profile_launch_args(args(&[
+            "--browser-profile=chrome",
+            "--profile-dir=\"Profile 2\"",
+        ]))
+        .expect("parsed");
+
+        assert_eq!(parsed.profile_dir, "Profile 2");
+    }
 }
