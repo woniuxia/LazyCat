@@ -65,7 +65,10 @@ function Invoke-InVsDevEnv {
   # 在打包进 libopenssl_sys-*.rlib 后失效，去重后会对每个 obj 报一次 LNK4099（无害，仅缺
   # OpenSSL C 侧调试信息）。注意 rustc 直接调用 link.exe，只有 LINK 环境变量会被读取，
   # MSVC 的 CL 变量（仅 cl.exe 读取）在此无效。
-  $cmd = "`"$vsDevCmd`" -arch=x64 && set LINK=/ignore:4099 && $pathPrefix$Command"
+  # set CL=/FS：vendored OpenSSL 的所有 .c 共用 ossl_static.pdb，走 mspdbsrv 守护进程时
+  # 会在随机位置报 fatal error C1090 "PDB API call failed, error code '5'"。cl.exe 读取 CL
+  # 变量，/FS 让它同步写 PDB、不依赖 mspdbsrv，可稳定通过。
+  $cmd = "`"$vsDevCmd`" -arch=x64 && set LINK=/ignore:4099 && set CL=/FS && $pathPrefix$Command"
   try {
     cmd /c $cmd
     if ($LASTEXITCODE -ne 0) {

@@ -68,3 +68,27 @@ vendored OpenSSL（`openssl-src`，MSVC 路径）用 OpenSSL 自带的 `/Zi /Fdo
 **验证**：`pnpm package:win` 重跑出现 VsDevCmd 横幅、`Compiling lazycat-desktop`、`Finished in 1m27s`；exe/zip mtime 更新；exe 与 zip 内 exe 均含新增 `hosts-toggle-last`/`hosts-open-tool` 特征串（`hosts-open-tool` 已由 ADR-0017 移除，改用 `--hosts-toggle-last` 与 `--browser-profile` 作特征串）；SHA256SUMS 与 zip 实算一致。
 
 **使用次数**：0
+
+## 2026-12-02：C1090（PDB API error 5）导致 vendored OpenSSL 编译随机失败
+
+**场景**：用户要求 `pnpm package:win`，连续两次都在 vendored OpenSSL 编译阶段失败，且失败文件每次不同（`evp_utils.c`、`a_i2d_fp.c`、随后手工复现在 `pk12err.c`）：`fatal error C1090: PDB API call failed, error code '5': ...\out\openssl-build\build\src\ossl_static.pdb`，紧跟 `NMAKE : fatal error U1077`。
+
+**问题**：OpenSSL 的 MS makefile 让所有 `.c` 共用 `-Zi /Fdossl_static.pdb`，cl.exe 经 `mspdbsrv.exe` 守护进程增量更新该 PDB。本机在该模式下会间歇性地写 PDB 失败（`ERROR_ACCESS_DENIED`），nmake 立即中止。删除 `ossl_static.pdb`、重启/清理 `mspdbsrv` 都不解决；单独用 cl 在临时目录或该目录编译单文件则正常，说明不是目录权限、文件锁或长路径。机器上有火绒 HIPS（`HipsDaemon`/`HipsTray`）常驻，符合"写文件被拦截后返回 5"的表现。
+
+**解决**：在 VsDevCmd 之后 `set CL=/FS`。cl.exe 会读取 `CL` 环境变量，`/FS` 强制同步写 PDB、不再经过 mspdbsrv，从而绕开该失败路径。`scripts/build-tauri-win.ps1` 与 `scripts/release-all-win.ps1` 均已在 `set LINK=/ignore:4099` 旁边加 `set CL=/FS`。
+
+**关键点**：
+
+- 失败点是随机的（与已编译文件数、具体源文件无关），所以"重跑碰运气"不可取，必须改环境。
+- `CL` 变量此前只被记为"cl.exe 读取、对 link 无效"，正好是注入 cl 级开关的现成入口；注意 `LINK` 仍只用于链接器。
+- 该故障模式下 PDB 会停在 11264 字节（只有头部），正常完成时应涨到 MB 级，可据此判断是否真在写 PDB。
+- 单独复现不必跑整条 `package:win`：在 `<target>\release\build\openssl-sys-*\out\openssl-build\build\src` 下执行 `nmake build_libs` 即可（该目录就是 openssl-src 的 `inner_dir`，`build/src` 里才是完整源码与生成的 `makefile`）。
+
+**涉及文件**：
+
+- `scripts/build-tauri-win.ps1`
+- `scripts/release-all-win.ps1`
+
+**验证**：加 `set CL=/FS` 后在该目录 `nmake build_libs` 返回 0、`ossl_static.pdb` 从 11264 字节增长到 1,486,848 字节；随后 `pnpm package:win` 退出 0，出现 `Finished release profile in 11m 26s`，`lazycat-desktop.exe` 23:31:16、`Lazycat_0.8.0_x64_portable-lite.zip` 23:31:21，zip 内 exe 与 target 下 exe 同为 51,099,136 字节，均含 `hosts-toggle-last`/`browser-profile` 特征串，SHA256 实算与 `SHA256SUMS.txt` 一致。
+
+**使用次数**：0
