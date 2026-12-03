@@ -912,6 +912,14 @@ fn jump_list_icon_path(collected: &CollectedProfiles, browser: &str) -> String {
         .unwrap_or_default()
 }
 
+/// 任务区的两条规则必须分开读：
+///
+/// - **选择集**：按使用次数取最高的 `JUMP_LIST_MAX_ITEMS` 条（次数降序 → 最近使用降序 →
+///   浏览器 → 目录，同分同时间也稳定）。截断发生在选择集上，因此进菜单的永远是高频那些。
+/// - **展示顺序**：整体倒置，越常用越靠下。菜单从任务栏图标往上展开，最下面一条离光标最近；
+///   固定动作（Hosts 切回）占住最后一条，身份段的最下位就是最容易点到的身份位。
+///
+/// 代价：系统空间不足时从底部开始截断，越靠下的条目越先被吃掉。
 fn jump_list_entries_from(collected: &CollectedProfiles) -> Vec<JumpListEntry> {
     let mut items: Vec<&BrowserProfileItem> = collected
         .profiles
@@ -927,6 +935,8 @@ fn jump_list_entries_from(collected: &CollectedProfiles) -> Vec<JumpListEntry> {
             .then_with(|| left.profile_dir.cmp(&right.profile_dir))
     });
     items.truncate(JUMP_LIST_MAX_ITEMS);
+    // 只倒置展示顺序，选择集不变：倒置后最后一条即使用次数最高的一条。
+    items.reverse();
     items
         .into_iter()
         .map(|item| JumpListEntry {
@@ -1372,23 +1382,55 @@ mod tests {
         profiles.push(item("Profile 99", "hidden", "", true, 99, None));
 
         let entries = jump_list_entries_from(&collected(profiles));
+        let titles: Vec<&str> = entries.iter().map(|entry| entry.title.as_str()).collect();
 
         assert_eq!(entries.len(), JUMP_LIST_MAX_ITEMS);
-        assert_eq!(entries[0].title, "Edge — Profile 9");
-        assert!(entries.iter().all(|entry| entry.title != "Edge — hidden"));
+        // 选择集是使用次数最高的 8 条（2..=9），最低频的两条与隐藏身份都不进菜单；
+        // 展示顺序整体倒置：次数最低的排最上，最高的排最下。
+        assert_eq!(
+            titles,
+            vec![
+                "Edge — Profile 2",
+                "Edge — Profile 3",
+                "Edge — Profile 4",
+                "Edge — Profile 5",
+                "Edge — Profile 6",
+                "Edge — Profile 7",
+                "Edge — Profile 8",
+                "Edge — Profile 9",
+            ]
+        );
     }
 
     #[test]
-    fn jump_list_entries_tie_break_by_browser_then_profile_dir() {
+    fn jump_list_entries_put_most_used_last() {
+        let profiles = vec![
+            item("Profile 1", "", "", false, 5, None),
+            item("Profile 2", "", "", false, 1, None),
+            item("Profile 3", "", "", false, 3, None),
+        ];
+
+        let entries = jump_list_entries_from(&collected(profiles));
+        let titles: Vec<&str> = entries.iter().map(|entry| entry.title.as_str()).collect();
+
+        assert_eq!(
+            titles,
+            vec!["Edge — Profile 2", "Edge — Profile 3", "Edge — Profile 1"]
+        );
+    }
+
+    #[test]
+    fn jump_list_entries_tie_break_reverses_with_display_order() {
         let edge_a = item("Profile 1", "", "", false, 5, None);
         let mut chrome_b = item("Default", "", "", false, 5, None);
         chrome_b.browser = "chrome".into();
 
         let entries = jump_list_entries_from(&collected(vec![edge_a, chrome_b]));
 
-        assert_eq!(entries[0].title, "Chrome — Default");
-        assert_eq!(entries[0].icon_path, "C:/Chrome/chrome.exe");
-        assert_eq!(entries[1].icon_path, "C:/Edge/msedge.exe");
+        // 平手时选择集按浏览器升序（Chrome 在前），倒置后 Chrome 落到最下。
+        assert_eq!(entries[0].icon_path, "C:/Edge/msedge.exe");
+        assert_eq!(entries[1].title, "Chrome — Default");
+        assert_eq!(entries[1].icon_path, "C:/Chrome/chrome.exe");
     }
 
     #[test]

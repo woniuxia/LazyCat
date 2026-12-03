@@ -126,7 +126,8 @@ fn rebuild_with_retries() -> Result<(), String> {
 }
 
 fn rebuild_once() -> Result<(), String> {
-    // 顺序即菜单顺序：浏览器身份按使用次数在前，Hosts 切回固定在最后一条。
+    // 顺序即菜单顺序：浏览器身份按使用次数从低到高自上而下，最高频紧贴最下方，
+    // Hosts 切回固定占住最后一条（见 docs/adr/0018）。
     let mut entries = browser_profiles::jump_list_entries()?;
     if let Some(toggle) = hosts::jump_list_toggle_entry() {
         entries.push(toggle);

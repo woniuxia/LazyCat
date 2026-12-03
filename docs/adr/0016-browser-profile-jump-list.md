@@ -2,7 +2,7 @@
 
 用户把多个浏览器 Profile 分别固定到任务栏后，每个 Profile 独占一个槽位，Profile 一多就明显占用任务栏。每个 Profile 的图标由 Windows shell 与 Chrome/Edge 决定，没有受支持的接口可以把它们合并，也没有受支持的接口能让应用程序化 pin/unpin。因此「减少任务栏占用」只能落在启动入口上：把 N 个固定图标换成 1 个 LazyCat 图标，身份列表移到这个图标的右键菜单里。
 
-决定用 Windows 原生跳转列表（Jump List）的「任务」区承载身份，走 `ICustomDestinationList::AddUserTasks`。左键点任务栏图标照旧打开主窗口，右键展开「任务」区列出浏览器身份，点一条就以 `--browser-profile=edge --profile-dir="Profile 1"` 拉起自身进程并启动对应 Profile。条目标题恒为「浏览器名 — 身份名」，图标用浏览器 exe，按使用次数取前 8 条，隐藏身份不出现；任务区最后一条是 Hosts「切回上一个配置」，见 [0017](0017-hosts-switch-in-jump-list.md)。进程退出后列表由 shell 保留，因此多个时机触发重建（启动、四个配置变更 action、每次启动身份、点失效条目、`list` 发现成员变化、Hosts 配置变化与切回），重建跑在独立 STA 线程并串行化。
+决定用 Windows 原生跳转列表（Jump List）的「任务」区承载身份，走 `ICustomDestinationList::AddUserTasks`。左键点任务栏图标照旧打开主窗口，右键展开「任务」区列出浏览器身份，点一条就以 `--browser-profile=edge --profile-dir="Profile 1"` 拉起自身进程并启动对应 Profile。条目标题恒为「浏览器名 — 身份名」，图标用浏览器 exe，按使用次数取前 8 条（展示时越常用越靠下，见 [0018](0018-jump-list-most-used-last.md)），隐藏身份不出现；任务区最后一条是 Hosts「切回上一个配置」，见 [0017](0017-hosts-switch-in-jump-list.md)。进程退出后列表由 shell 保留，因此多个时机触发重建（启动、四个配置变更 action、每次启动身份、点失效条目、`list` 发现成员变化、Hosts 配置变化与切回），重建跑在独立 STA 线程并串行化。
 
 全链路不设显式 AppUserModelID：运行时、NSIS 安装包、任何快捷方式都不写 AUMID。这样用户把裸 `lazycat.exe` 固定到任务栏就能挂上菜单；写了 AUMID 却不设运行时 AUMID 比两边都不写更糟——身份不一致会直接变成用户看得见的双图标。代价是绿色包目录整体移动后需要重新固定一次，这个代价由面板里的提示条文案承接。
 
