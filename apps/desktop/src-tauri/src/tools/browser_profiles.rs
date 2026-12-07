@@ -889,9 +889,14 @@ fn browser_label(browser: &str) -> &'static str {
     }
 }
 
-/// 标题恒为「浏览器名 — 身份名」：同一浏览器的多个身份图标完全一样，只能靠文字区分。
+/// 标题只写身份名：条目图标已经是浏览器 exe，再前缀一遍浏览器名只是把身份名挤窄。
+/// 身份名全空时回退成浏览器名，避免菜单里出现一条无字可读的空白条目（见 docs/adr/0019）。
 fn jump_list_title(browser: &str, item: &BrowserProfileItem) -> String {
-    format!("{} — {}", browser_label(browser), profile_display_name(item))
+    let name = profile_display_name(item);
+    if name.is_empty() {
+        return browser_label(browser).to_string();
+    }
+    name.to_string()
 }
 
 /// 两个独立开关，不设计分隔符语法：目录名含空格，独立开关不需要任何转义规则。
@@ -1357,13 +1362,15 @@ mod tests {
     }
 
     #[test]
-    fn jump_list_title_prefers_alias_and_keeps_browser_prefix() {
+    fn jump_list_title_prefers_alias_without_browser_prefix() {
         let mut profile = item("Profile 1", "管理员", "Work", false, 3, None);
-        assert_eq!(jump_list_title("edge", &profile), "Edge — 管理员");
+        assert_eq!(jump_list_title("edge", &profile), "管理员");
         profile.alias = "   ".into();
-        assert_eq!(jump_list_title("chrome", &profile), "Chrome — Work");
+        assert_eq!(jump_list_title("chrome", &profile), "Work");
         profile.edge_display_name = "".into();
-        assert_eq!(jump_list_title("edge", &profile), "Edge — Profile 1");
+        assert_eq!(jump_list_title("edge", &profile), "Profile 1");
+        profile.profile_dir = "  ".into();
+        assert_eq!(jump_list_title("chrome", &profile), "Chrome");
     }
 
     #[test]
@@ -1390,14 +1397,14 @@ mod tests {
         assert_eq!(
             titles,
             vec![
-                "Edge — Profile 2",
-                "Edge — Profile 3",
-                "Edge — Profile 4",
-                "Edge — Profile 5",
-                "Edge — Profile 6",
-                "Edge — Profile 7",
-                "Edge — Profile 8",
-                "Edge — Profile 9",
+                "Profile 2",
+                "Profile 3",
+                "Profile 4",
+                "Profile 5",
+                "Profile 6",
+                "Profile 7",
+                "Profile 8",
+                "Profile 9",
             ]
         );
     }
@@ -1413,10 +1420,7 @@ mod tests {
         let entries = jump_list_entries_from(&collected(profiles));
         let titles: Vec<&str> = entries.iter().map(|entry| entry.title.as_str()).collect();
 
-        assert_eq!(
-            titles,
-            vec!["Edge — Profile 2", "Edge — Profile 3", "Edge — Profile 1"]
-        );
+        assert_eq!(titles, vec!["Profile 2", "Profile 3", "Profile 1"]);
     }
 
     #[test]
@@ -1429,7 +1433,7 @@ mod tests {
 
         // 平手时选择集按浏览器升序（Chrome 在前），倒置后 Chrome 落到最下。
         assert_eq!(entries[0].icon_path, "C:/Edge/msedge.exe");
-        assert_eq!(entries[1].title, "Chrome — Default");
+        assert_eq!(entries[1].title, "Default");
         assert_eq!(entries[1].icon_path, "C:/Chrome/chrome.exe");
     }
 
